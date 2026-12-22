@@ -995,6 +995,7 @@ function OrderForm({ products, onClose, onSave, onToast }) {
           <Input
             required
             label="Fecha de entrega"
+            fieldClassName="manual-order-date-time"
             type="date"
             min={today()}
             value={form.requested_date}
@@ -1004,6 +1005,7 @@ function OrderForm({ products, onClose, onSave, onToast }) {
           />
           <Input
             label="Hora"
+            fieldClassName="manual-order-date-time"
             type="time"
             value={form.requested_time}
             onChange={(e) =>

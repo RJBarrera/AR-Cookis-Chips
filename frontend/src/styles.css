@@ -2962,12 +2962,9 @@ h2 em,
   .checkout-backdrop .total-line {
     padding: 10px 0;
   }
-  .checkout-backdrop .checkout-date-time {
+  .checkout-backdrop .checkout-date-time,
+  .manual-order-backdrop .manual-order-date-time {
     grid-column: 1 / -1;
-  }
-  .checkout-backdrop .checkout-date-time input {
-    min-width: 0;
-    max-width: 100%;
   }
   .manual-order-backdrop,
   .product-form-backdrop,
@@ -3083,6 +3080,31 @@ h2 em,
   :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]) {
     min-width: 0;
     font-size: 16px;
+  }
+  .modal-content .form-grid {
+    min-width: 0;
+  }
+  input[type="date"],
+  input[type="time"] {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  .field input[type="date"],
+  .field input[type="time"] {
+    display: block;
+    width: 100%;
+  }
+  input[type="date"]::-webkit-date-and-time-value,
+  input[type="time"]::-webkit-date-and-time-value {
+    min-width: 0;
+    text-align: left;
+  }
+  .date-control input {
+    flex: 1;
+    width: 100%;
   }
   .bar-chart {
     overflow-x: auto;
