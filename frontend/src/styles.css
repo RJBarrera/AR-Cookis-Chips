@@ -2943,13 +2943,13 @@ h2 em,
 @media (max-width: 650px) {
   .checkout-backdrop {
     align-items: center;
-    padding: max(0rem, env(safe-area-inset-top)) 15px
-      max(5rem, env(safe-area-inset-bottom));
+    padding: max(12px, env(safe-area-inset-top)) 15px
+      max(12px, env(safe-area-inset-bottom));
   }
   .checkout-backdrop .modal {
     max-height: calc(
-      100dvh - max(10px, env(safe-area-inset-top)) -
-        max(10px, env(safe-area-inset-bottom))
+      100dvh - max(12px, env(safe-area-inset-top)) -
+        max(12px, env(safe-area-inset-bottom))
     );
   }
   .checkout-backdrop .modal-top {
@@ -2961,6 +2961,13 @@ h2 em,
   }
   .checkout-backdrop .total-line {
     padding: 10px 0;
+  }
+  .checkout-backdrop .checkout-date-time {
+    grid-column: 1 / -1;
+  }
+  .checkout-backdrop .checkout-date-time input {
+    min-width: 0;
+    max-width: 100%;
   }
   .manual-order-backdrop,
   .product-form-backdrop,

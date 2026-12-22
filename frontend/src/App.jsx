@@ -215,9 +215,9 @@ function Btn({ children, variant = "primary", icon: Icon, ...props }) {
     </button>
   );
 }
-function Input({ label, ...props }) {
+function Input({ label, fieldClassName = "", ...props }) {
   return (
-    <label className="field">
+    <label className={"field " + fieldClassName}>
       <span>{label}</span>
       <input {...props} />
     </label>
@@ -525,6 +525,7 @@ function Shop({ products, onAdmin, onToast }) {
               <Input
                 required
                 label="Fecha que lo necesitas"
+                fieldClassName="checkout-date-time"
                 type="date"
                 min={today()}
                 value={form.requested_date}
@@ -534,6 +535,7 @@ function Shop({ products, onAdmin, onToast }) {
               />
               <Input
                 label="Hora aproximada"
+                fieldClassName="checkout-date-time"
                 type="time"
                 value={form.requested_time}
                 onChange={(e) =>
