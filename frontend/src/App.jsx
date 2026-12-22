@@ -230,6 +230,10 @@ function ProductPicture({ product, className = "" }) {
     <span className={className}>{product.emoji || "🍪"}</span>
   );
 }
+function productionProduct(products, item, index) {
+  return products.find((product) => product.id === item.product_id) ||
+    { name: item.name, emoji: index % 3 === 1 ? "🍫" : "🍪" };
+}
 
 async function prepareProductImage(file) {
   if ((file.type && !file.type.startsWith("image/")) || file.size > 20 * 1024 * 1024) {
@@ -789,7 +793,7 @@ function Metric({ label, value, sub, icon: Icon, tone = "pink" }) {
     </div>
   );
 }
-function Dashboard({ orders, expenses, production, report, setPage, setDate }) {
+function Dashboard({ orders, expenses, production, products, report, setPage, setDate }) {
   const dt = today();
   const todayOrders = orders.filter(
     (o) => o.requested_date === dt && o.status !== "canceled",
@@ -827,7 +831,7 @@ function Dashboard({ orders, expenses, production, report, setPage, setDate }) {
             Iniciar entregas de hoy <ArrowRight size={16} />
           </Btn>
         </div>
-        <CookieArt emoji="🍪" large />
+        <CookieArt image="/clasica.png" large />
       </div>
       <div className="section-heading">
         <div>
@@ -893,7 +897,7 @@ function Dashboard({ orders, expenses, production, report, setPage, setDate }) {
               {production.map((p, i) => (
                 <div key={p.name}>
                   <span className={"prod-icon color-" + (i % 4)}>
-                    {i % 3 === 1 ? "🍫" : "🍪"}
+                    <ProductPicture product={productionProduct(products, p, i)} />
                   </span>
                   <div>
                     <strong>{p.name}</strong>
@@ -1364,7 +1368,7 @@ function Production({ date, setDate, production, orders, products }) {
           production.map((p, i) => (
             <div className="prod-card" key={p.name}>
               <div className={"prod-card-art color-" + (i % 4)}>
-                <ProductPicture product={products.find((item) => item.id === p.product_id) || { name: p.name, emoji: i % 3 === 1 ? "🍫" : "🍪" }} />
+                <ProductPicture product={productionProduct(products, p, i)} />
               </div>
               <div>
                 <small>{p.name}</small>
@@ -2225,7 +2229,9 @@ export default function App() {
               <ShoppingBag size={17} /> Ver menú público{" "}
               <ArrowUpRight size={15} />
             </button>
-            <div className="avatar">AR</div>
+            <div className="avatar">AR
+              {/* <img src="/logo-instagram.png" alt="logo-instagram.png" /> */}
+            </div>
           </div>
         </header>
         <main className="main-content">
@@ -2234,6 +2240,7 @@ export default function App() {
               orders={orders}
               expenses={expenses}
               production={production}
+              products={products}
               report={report}
               setPage={setPage}
               setDate={setDate}
