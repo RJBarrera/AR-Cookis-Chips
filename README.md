@@ -1,4 +1,4 @@
-# AR cookis chips ♡
+# AR cookies chip ♡
 
 **Versión inicial funcional (0.1.0) de un sistema de administración y menú público de repostería.**
 
@@ -23,7 +23,7 @@ Las fotos se eligen de la galería o la cámara, se reducen en el dispositivo a 
 ## Arquitectura
 
 ```
-AR-Cookis-Chips/
+AR-Cookies-Chip/
 ├── frontend/                  # React + Vite + PWA
 │   ├── src/App.jsx            # Pantallas y navegación
 │   ├── src/styles.css         # Diseño pastel mobile-first
@@ -39,7 +39,7 @@ AR-Cookis-Chips/
 
 ## Ejecutar local en Windows
 
-**1. Crear una base PostgreSQL llamada `ar_cookis_chips`.** Usa una conexión PostgreSQL local o de Railway.
+**1. Crear una base PostgreSQL llamada `ar_cookies_chip`.** Usa una conexión PostgreSQL local o de Railway.
 
 **2. Backend:**
 
@@ -107,4 +107,4 @@ Esta es una **base de MVP**, no una versión auditada para manejar ventas reales
 
 **Contabilidad:** "Ventas cobradas" son los pedidos marcados como pagados, agrupados por *fecha de cobro*. "Flujo neto" = cobros - gastos totales documentados. "Saldo operativo" = cobros - gastos (excepto compras categorizadas como equipo). Ninguno es por sí solo utilidad contable; para utilidad neta real es necesario costeo por receta, inventario, merma, ventas devengadas, depreciación y otros gastos. Si se pagan ingredientes en un mes y se venden galletas en otro, estos indicadores son flujo y NO margen real.
 
-**Producto:** Marca conservada como “AR cookis chips” según el nombre proporcionado. Precios semilla $20 / $25 MXN; editables.
+**Producto:** Marca conservada como “AR cookies chip” según el nombre proporcionado. Precios semilla $20 / $25 MXN; editables.

@@ -1,14 +1,14 @@
-# ROADMAP · AR cookis chips
+# ROADMAP · AR cookies chip
 
 ## Fase 1 · Base del negocio (código inicial entregado)
 
-- [x] Diseño pastel mobile-first y catálogo público.
-- [x] Productos semilla, menú y carrito de compras sin login.
-- [x] Registro de pedidos por cliente, escuela e Instagram.
-- [x] Login de administradora, pedidos con estados, creación manual.
-- [x] Producción diaria agregada y modo entregas secuenciales.
-- [x] Gastos y reportes básicos de flujo de caja.
-- [x] Configuración de PWA y Docker para Railway + PostgreSQL.
+- [X] Diseño pastel mobile-first y catálogo público.
+- [X] Productos semilla, menú y carrito de compras sin login.
+- [X] Registro de pedidos por cliente, escuela e Instagram.
+- [X] Login de administradora, pedidos con estados, creación manual.
+- [X] Producción diaria agregada y modo entregas secuenciales.
+- [X] Gastos y reportes básicos de flujo de caja.
+- [X] Configuración de PWA y Docker para Railway + PostgreSQL.
 - [ ] Validar instalación de npm, ejecución completa y pruebas reales con PostgreSQL.
 - [ ] Verificar publicación HTTPS, instalación móvil y teléfonos reales.
 - [ ] Agregar pruebas automáticas, backups y seguridad de lanzamiento.

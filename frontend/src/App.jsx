@@ -125,7 +125,7 @@ function Brand({ small = false }) {
       </span>
       <span className="brand-words">
         <strong>
-          AR <em>cookis</em> chips
+          AR <em>cookies</em> chip
         </strong>
         <small>HORNEADAS CON AMOR</small>
       </span>
@@ -291,10 +291,10 @@ function PageTitle({ eyebrow, title, desc, action }) {
   );
 }
 
-function CookieArt({ emoji = "🍪", large = false }) {
+function CookieArt({ emoji = "🍪", image, large = false }) {
   return (
     <div className={"cookie-art " + (large ? "cookie-art-large" : "")}>
-      <span>{emoji}</span>
+      {image ? <img src={image} alt="Galleta combinada con chispas y chocolates" /> : <span>{emoji}</span>}
       <i className="sparkle a">✦</i>
       <i className="sparkle b">✷</i>
       <i className="sparkle c">✧</i>
@@ -364,7 +364,7 @@ function Shop({ products, onToast }) {
             href={INSTAGRAM_URL}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Visitar Instagram de AR cookis chips"
+            aria-label="Visitar Instagram de AR cookies chip"
           >
             <Instagram size={20} />
           </a>
@@ -407,7 +407,7 @@ function Shop({ products, onToast }) {
               <br />
               <strong>con amor ♡</strong>
             </div>
-            <CookieArt emoji="🍪" large />
+            <CookieArt image="/combinada.png" large />
             <div className="hero-floating floating-bottom">
               100% hecho en casa ✨
             </div>
@@ -699,7 +699,7 @@ function Login({ onSuccess, onClose, onToast }) {
           </Btn>
         </form>
         <small>
-          Acceso exclusivo para la administradora de AR cookis chips.
+          Acceso exclusivo para la administradora de AR cookies chip.
         </small>
       </div>
     </div>

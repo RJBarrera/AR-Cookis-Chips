@@ -1,10 +1,10 @@
-# PROJECT_CONTEXT · AR cookis chips
+# PROJECT_CONTEXT · AR cookies chip
 
 Fecha de inicio: diciembre de 2026. Versión inicial entregada: 0.1.0 (base MVP).
 
 ## Objetivo del negocio
 
-AR cookis chips es un emprendimiento de repostería de una estudiante que vende en la escuela y recibe pedidos por Instagram. Comenzó vendiendo galletas de chispas ($20 MXN) y galletas de chocolate ($25 MXN). Planea ampliar catálogo a charolitas de galletas mini, bollitos, empanadas de cajeta y productos que aún no tienen precio.
+AR cookies chips es un emprendimiento de repostería de una estudiante que vende en la escuela y recibe pedidos por Instagram. Comenzó vendiendo galletas de chispas ($20 MXN) y galletas de chocolate ($25 MXN). Planea ampliar catálogo a charolitas de galletas mini, bollitos, empanadas de cajeta y productos que aún no tienen precio.
 
 La aplicación es un regalo del familiar que está construyendo el sistema. La prioridad es una experiencia **mobile-first, pastel, tierna pero sofisticada, práctica durante las entregas y escalable**.
 
@@ -16,7 +16,7 @@ La aplicación es un regalo del familiar que está construyendo el sistema. La p
 - Tiempo local: America/Mazatlan, fechas de pedidos independientes de su hora de creación.
 - Precios: enteros en centavos MXN para evitar errores con flotantes.
 - Despliegue previsto: un servicio Docker en Railway (frontend compilado servido por FastAPI) + PostgreSQL en Railway, un solo dominio HTTPS.
-- Nombre **AR cookis chips**: conservar la grafía original hasta que la dueña autorice cambiarla.
+- Nombre **AR cookies chips**: conservar la grafía original hasta que la dueña autorice cambiarla.
 
 ## Reglas de negocio incorporadas
 

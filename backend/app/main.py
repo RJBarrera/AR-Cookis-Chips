@@ -172,7 +172,7 @@ async def lifespan(app: FastAPI):
         seed(db)
     yield
 
-app = FastAPI(title='AR cookis chips API', version='0.1.0', lifespan=lifespan)
+app = FastAPI(title='AR cookies chip API', version='0.1.0', lifespan=lifespan)
 
 @app.middleware('http')
 async def guard_origin(request: Request, call_next):
@@ -188,7 +188,7 @@ async def guard_origin(request: Request, call_next):
 
 @app.get('/api/health')
 def health():
-    return {'ok': True, 'app': 'AR cookis chips'}
+    return {'ok': True, 'app': 'AR cookies chip'}
 
 @app.post('/api/auth/login')
 def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
