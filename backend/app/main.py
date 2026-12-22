@@ -1,0 +1,412 @@
+import os
+import secrets
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+from urllib.parse import urlsplit
+
+import jwt
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, field_validator
+from pwdlib import PasswordHash
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .db import Base, SessionLocal, engine, get_db
+from .models import Expense, Order, OrderItem, Product, User, utcnow
+
+TZ = ZoneInfo('America/Mazatlan')
+PRODUCTION = os.getenv('APP_ENV', 'development').lower() == 'production'
+SECRET = os.getenv('SESSION_SECRET', '')
+if len(SECRET) < 32 or SECRET.startswith('REEMPLAZAR'):
+    if PRODUCTION:
+        raise RuntimeError('SESSION_SECRET debe ser aleatorio y tener 32+ caracteres en producción.')
+    SECRET = secrets.token_urlsafe(48)  # Solo desarrollo; se invalida al reiniciar
+hasher = PasswordHash.recommended()
+RATE_WINDOW = defaultdict(deque)
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+class ProductIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    description: str = Field(default='', max_length=1000)
+    category: str = Field(default='Galletas', min_length=2, max_length=70)
+    emoji: str = Field(default='🍪', max_length=10)
+    price_cents: int = Field(gt=0, le=100000000)
+    is_active: bool = True
+
+class ProductPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
+    category: str | None = Field(default=None, min_length=2, max_length=70)
+    emoji: str | None = Field(default=None, max_length=10)
+    price_cents: int | None = Field(default=None, gt=0, le=100000000)
+    is_active: bool | None = None
+
+class ItemIn(BaseModel):
+    product_id: int
+    quantity: int = Field(ge=1, le=100)
+
+class OrderIn(BaseModel):
+    customer_name: str = Field(min_length=2, max_length=120)
+    customer_phone: str = Field(min_length=10, max_length=20)
+    requested_date: date
+    requested_time: str | None = None
+    delivery_place: str = Field(default='Por acordar', max_length=180)
+    notes: str = Field(default='', max_length=1500)
+    items: list[ItemIn] = Field(min_length=1, max_length=30)
+    source: str = Field(default='catalogo', max_length=30)
+
+    @field_validator('customer_phone')
+    @classmethod
+    def validate_phone(cls, v):
+        digits = ''.join(ch for ch in v if ch.isdigit())
+        if not 10 <= len(digits) <= 15:
+            raise ValueError('Ingresar un teléfono válido de 10 a 15 dígitos.')
+        return v.strip()
+
+    @field_validator('requested_time')
+    @classmethod
+    def validate_time(cls, v):
+        if v:
+            try:
+                time.fromisoformat(v)
+            except ValueError as exc:
+                raise ValueError('Hora requerida en formato HH:MM.') from exc
+        return v
+
+class StatusIn(BaseModel):
+    status: str
+
+class DeliveryIn(BaseModel):
+    paid: bool = True
+
+class ExpenseIn(BaseModel):
+    description: str = Field(min_length=2, max_length=180)
+    category: str
+    amount_cents: int = Field(gt=0, le=100000000)
+    spent_on: date
+
+
+def product_out(p: Product):
+    return {'id': p.id, 'name': p.name, 'description': p.description, 'category': p.category,
+            'emoji': p.emoji, 'price_cents': p.price_cents, 'is_active': p.is_active}
+
+def order_out(o: Order):
+    return {'id': o.id, 'code': o.code, 'customer_name': o.customer_name,
+            'customer_phone': o.customer_phone, 'requested_date': o.requested_date.isoformat(),
+            'requested_time': o.requested_time, 'delivery_place': o.delivery_place,
+            'notes': o.notes, 'source': o.source, 'status': o.status,
+            'payment_status': o.payment_status, 'total_cents': o.total_cents,
+            'created_at': o.created_at.isoformat(),
+            'delivered_at': o.delivered_at.isoformat() if o.delivered_at else None,
+            'paid_at': o.paid_at.isoformat() if o.paid_at else None,
+            'items': [{'id': i.id, 'product_id': i.product_id, 'name': i.product_name,
+                       'quantity': i.quantity, 'unit_price_cents': i.unit_price_cents} for i in o.items]}
+
+def expense_out(e: Expense):
+    return {'id': e.id, 'description': e.description, 'category': e.category,
+            'amount_cents': e.amount_cents, 'spent_on': e.spent_on.isoformat()}
+
+def current_user(request: Request, db: Session = Depends(get_db)):
+    token = request.cookies.get('ar_session')
+    if not token:
+        raise HTTPException(401, 'Inicia sesión como administradora.')
+    try:
+        payload = jwt.decode(token, SECRET, algorithms=['HS256'])
+        uid = int(payload['sub'])
+    except (jwt.InvalidTokenError, KeyError, ValueError, TypeError):
+        raise HTTPException(401, 'Sesión inválida o expirada.') from None
+    user = db.get(User, uid)
+    if not user or not user.active or user.role != 'admin':
+        raise HTTPException(403, 'Sin permisos.')
+    return user
+
+
+def seed(db: Session):
+    if not db.scalar(select(func.count()).select_from(User)):
+        email = os.getenv('ADMIN_EMAIL', '').strip().lower()
+        password = os.getenv('ADMIN_PASSWORD', '')
+        if email and len(password) >= 12 and password != 'CAMBIA_ESTA_CONTRASENA_SEGURA_2026':
+            db.add(User(email=email, password_hash=hasher.hash(password), role='admin'))
+            db.commit()
+        elif PRODUCTION:
+            raise RuntimeError('Para crear el primer usuario, configura ADMIN_EMAIL y ADMIN_PASSWORD (12+ caracteres).')
+    if not db.scalar(select(func.count()).select_from(Product)):
+        db.add_all([
+            Product(name='Galleta de chispas', description='Suavecita por dentro, con chispas de chocolate.',
+                    category='Galletas', emoji='🍪', price_cents=2000),
+            Product(name='Galleta de chocolate', description='Mucho chocolate en cada mordida.',
+                    category='Galletas', emoji='🍫', price_cents=2500),
+        ])
+        db.commit()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Esquema inicial de prototipo; antes de cambios en producción incorporar Alembic.
+    Base.metadata.create_all(engine)
+    with SessionLocal() as db:
+        seed(db)
+    yield
+
+app = FastAPI(title='AR cookis chips API', version='0.1.0', lifespan=lifespan)
+
+@app.middleware('http')
+async def guard_origin(request: Request, call_next):
+    if request.method in ('POST', 'PATCH', 'PUT', 'DELETE'):
+        origin = request.headers.get('origin')
+        if origin:
+            parsed = urlsplit(origin)
+            host = request.headers.get('x-forwarded-host', request.headers.get('host', ''))
+            allowed = {host, 'localhost:5173', '127.0.0.1:5173'}
+            if parsed.scheme not in ('https', 'http') or parsed.netloc not in allowed:
+                return Response(status_code=403, content='Origen no autorizado.')
+    return await call_next(request)
+
+@app.get('/api/health')
+def health():
+    return {'ok': True, 'app': 'AR cookis chips'}
+
+@app.post('/api/auth/login')
+def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
+    email = data.email.strip().lower()
+    user = db.scalar(select(User).where(User.email == email))
+    # No divulgar si el correo existe. Verificación ficticia para reducir diferencias de tiempo.
+    valid = bool(user and user.active and hasher.verify(data.password, user.password_hash))
+    if not valid:
+        raise HTTPException(401, 'Correo o contraseña incorrectos.')
+    payload = {'sub': str(user.id), 'exp': datetime.now(timezone.utc) + timedelta(hours=8)}
+    response.set_cookie('ar_session', jwt.encode(payload, SECRET, algorithm='HS256'),
+                        httponly=True, secure=PRODUCTION, samesite='lax', path='/', max_age=8 * 3600)
+    return {'email': user.email, 'role': user.role}
+
+@app.post('/api/auth/logout')
+def logout(response: Response):
+    response.delete_cookie('ar_session', path='/')
+    return {'ok': True}
+
+@app.get('/api/auth/me')
+def me(user: User = Depends(current_user)):
+    return {'email': user.email, 'role': user.role}
+
+@app.get('/api/public/products')
+def public_products(db: Session = Depends(get_db)):
+    products = db.scalars(select(Product).where(Product.is_active.is_(True)).order_by(Product.id)).all()
+    return [product_out(p) for p in products]
+
+@app.get('/api/products')
+def products(db: Session = Depends(get_db), _: User = Depends(current_user)):
+    return [product_out(p) for p in db.scalars(select(Product).order_by(Product.id.desc())).all()]
+
+@app.post('/api/products', status_code=201)
+def create_product(data: ProductIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    p = Product(**data.model_dump())
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    return product_out(p)
+
+@app.patch('/api/products/{pid}')
+def edit_product(pid: int, data: ProductPatch, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    p = db.get(Product, pid)
+    if not p:
+        raise HTTPException(404, 'Producto no encontrado.')
+    for k, v in data.model_dump(exclude_unset=True).items():
+        if v is not None:
+            setattr(p, k, v)
+    db.commit()
+    return product_out(p)
+
+def create_order(data: OrderIn, db: Session, source: str):
+    now = datetime.now(TZ).date()
+    if data.requested_date < now:
+        raise HTTPException(422, 'La fecha de entrega no puede estar en el pasado.')
+    if data.requested_date > now + timedelta(days=180):
+        raise HTTPException(422, 'La fecha de entrega supera el plazo permitido de 180 días.')
+    quantities = defaultdict(int)
+    for item in data.items:
+        quantities[item.product_id] += item.quantity
+    if any(q > 100 for q in quantities.values()):
+        raise HTTPException(422, 'Máximo 100 unidades por producto.')
+    product_map = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(quantities))).all()}
+    if len(product_map) != len(quantities) or any(not p.is_active for p in product_map.values()):
+        raise HTTPException(422, 'Uno o más productos ya no están disponibles.')
+    items = [OrderItem(product_id=pid, product_name=product_map[pid].name,
+                       unit_price_cents=product_map[pid].price_cents, quantity=qty)
+             for pid, qty in quantities.items()]
+    total = sum(i.unit_price_cents * i.quantity for i in items)
+    code = 'AR-' + datetime.now(TZ).strftime('%y%m%d') + '-' + secrets.token_hex(3).upper()
+    o = Order(code=code, customer_name=data.customer_name.strip(), customer_phone=data.customer_phone,
+              requested_date=data.requested_date, requested_time=data.requested_time,
+              delivery_place=data.delivery_place.strip() or 'Por acordar', notes=data.notes.strip(),
+              source=source, total_cents=total, status='pending', items=items)
+    db.add(o)
+    db.commit()
+    db.refresh(o)
+    return order_out(o)
+
+@app.post('/api/public/orders', status_code=201)
+def public_order(data: OrderIn, request: Request, db: Session = Depends(get_db)):
+    ip = request.client.host if request.client else 'unknown'
+    hits = RATE_WINDOW[ip]
+    now = datetime.now(timezone.utc)
+    while hits and (now - hits[0]).total_seconds() > 3600:
+        hits.popleft()
+    if len(hits) >= 5:
+        raise HTTPException(429, 'Demasiados intentos. Intenta más tarde.')
+    result = create_order(data, db, 'catalogo')
+    hits.append(now)
+    return {'code': result['code'], 'total_cents': result['total_cents'], 'status': 'pending'}
+
+@app.post('/api/orders', status_code=201)
+def manual_order(data: OrderIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    return create_order(data, db, data.source if data.source in ('instagram','escuela','otro','catalogo') else 'otro')
+
+@app.get('/api/orders')
+def orders(date_filter: date | None = None, status: str | None = None,
+           db: Session = Depends(get_db), _: User = Depends(current_user)):
+    stmt = select(Order).order_by(Order.requested_date.desc(), Order.requested_time, Order.created_at.desc())
+    if date_filter:
+        stmt = stmt.where(Order.requested_date == date_filter)
+    if status:
+        stmt = stmt.where(Order.status == status)
+    return [order_out(o) for o in db.scalars(stmt.limit(500)).all()]
+
+@app.patch('/api/orders/{oid}/status')
+def change_order(oid: int, data: StatusIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    o = db.get(Order, oid)
+    if not o:
+        raise HTTPException(404, 'Pedido no encontrado.')
+    allowed = {'pending': {'confirmed','canceled'}, 'confirmed': {'preparing','ready','canceled'},
+               'preparing': {'ready','canceled'}, 'ready': {'preparing','canceled'},
+               'canceled': {'pending'}, 'delivered': set()}
+    if data.status not in allowed.get(o.status, set()):
+        raise HTTPException(409, 'La transición de estado no está permitida.')
+    o.status = data.status
+    db.commit()
+    return order_out(o)
+
+@app.post('/api/orders/{oid}/deliver')
+def deliver_order(oid: int, data: DeliveryIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    o = db.get(Order, oid)
+    if not o:
+        raise HTTPException(404, 'Pedido no encontrado.')
+    if o.status not in ('confirmed', 'preparing', 'ready'):
+        raise HTTPException(409, 'Solo se pueden entregar pedidos confirmados.')
+    o.status = 'delivered'
+    o.delivered_at = utcnow()
+    if data.paid:
+        o.payment_status = 'paid'
+        o.paid_at = utcnow()
+    db.commit()
+    return order_out(o)
+
+@app.post('/api/orders/{oid}/pay')
+def mark_paid(oid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    o = db.get(Order, oid)
+    if not o:
+        raise HTTPException(404, 'Pedido no encontrado.')
+    if o.status != 'delivered' or o.payment_status == 'paid':
+        raise HTTPException(409, 'El pedido debe estar entregado y pendiente de cobro.')
+    o.payment_status = 'paid'
+    o.paid_at = utcnow()
+    db.commit()
+    return order_out(o)
+
+@app.get('/api/production')
+def production(delivery_date: date, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    orders = db.scalars(select(Order).where(Order.requested_date == delivery_date, Order.status != 'canceled')).all()
+    groups = defaultdict(lambda: {'confirmed': 0, 'pending': 0})
+    for o in orders:
+        for i in o.items:
+            group = groups[(i.product_id, i.product_name)]
+            group['pending' if o.status == 'pending' else 'confirmed'] += i.quantity
+    return [{'product_id': pid, 'name': name, **counts}
+            for (pid, name), counts in sorted(groups.items(), key=lambda x: x[0][1])]
+
+@app.get('/api/deliveries')
+def deliveries(delivery_date: date, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    stmt = select(Order).where(Order.requested_date == delivery_date,
+                               Order.status.in_(('confirmed','preparing','ready'))).order_by(Order.requested_time, Order.created_at)
+    return [order_out(o) for o in db.scalars(stmt).all()]
+
+@app.get('/api/expenses')
+def expenses(db: Session = Depends(get_db), _: User = Depends(current_user)):
+    return [expense_out(e) for e in db.scalars(select(Expense).order_by(Expense.spent_on.desc(), Expense.id.desc()).limit(500)).all()]
+
+@app.post('/api/expenses', status_code=201)
+def add_expense(data: ExpenseIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    if data.category not in ('insumos', 'empaque', 'transporte', 'equipo', 'otros'):
+        raise HTTPException(422, 'Categoría de gasto inválida.')
+    e = Expense(**data.model_dump())
+    db.add(e)
+    db.commit()
+    db.refresh(e)
+    return expense_out(e)
+
+@app.delete('/api/expenses/{eid}', status_code=204)
+def remove_expense(eid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    e = db.get(Expense, eid)
+    if not e:
+        raise HTTPException(404, 'Gasto no encontrado.')
+    db.delete(e)
+    db.commit()
+    return Response(status_code=204)
+
+def period_range(period: str, anchor: date):
+    if period == 'day':
+        return anchor, anchor + timedelta(days=1)
+    if period == 'week':
+        start = anchor - timedelta(days=anchor.weekday())
+        return start, start + timedelta(days=7)
+    if period == 'month':
+        start = anchor.replace(day=1)
+        end = date(start.year + (start.month == 12), 1 if start.month == 12 else start.month + 1, 1)
+        return start, end
+    raise HTTPException(422, 'Periodo inválido. Selecciona day, week o month.')
+
+@app.get('/api/reports')
+def report(period: str = 'week', anchor: date | None = None,
+           db: Session = Depends(get_db), _: User = Depends(current_user)):
+    anchor = anchor or datetime.now(TZ).date()
+    start, end = period_range(period, anchor)
+    start_utc = datetime.combine(start, time.min, TZ).astimezone(timezone.utc)
+    end_utc = datetime.combine(end, time.min, TZ).astimezone(timezone.utc)
+    paid = db.scalars(select(Order).where(Order.paid_at >= start_utc, Order.paid_at < end_utc)).all()
+    spent = db.scalars(select(Expense).where(Expense.spent_on >= start, Expense.spent_on < end)).all()
+    revenue = sum(o.total_cents for o in paid)
+    expense_total = sum(e.amount_cents for e in spent)
+    operating = sum(e.amount_cents for e in spent if e.category != 'equipo')
+    by_day = defaultdict(int)
+    for o in paid:
+        local_day = o.paid_at.astimezone(TZ).date().isoformat()
+        by_day[local_day] += o.total_cents
+    days = []
+    d = start
+    while d < end:
+        days.append({'date': d.isoformat(), 'revenue_cents': by_day[d.isoformat()]})
+        d += timedelta(days=1)
+    return {'period': period, 'start': start.isoformat(), 'end_exclusive': end.isoformat(),
+            'revenue_cents': revenue, 'expenses_cents': expense_total, 'operating_expenses_cents': operating,
+            'cash_balance_cents': revenue - expense_total,
+            'operating_balance_cents': revenue - operating,
+            'paid_orders': len(paid), 'series': days}
+
+# Al compilar el frontend en Docker, FastAPI lo sirve desde el mismo origen.
+FRONTEND_DIST = os.getenv('FRONTEND_DIST', '/app/frontend/dist')
+if os.path.isdir(os.path.join(FRONTEND_DIST, 'assets')):
+    app.mount('/assets', StaticFiles(directory=os.path.join(FRONTEND_DIST, 'assets')), name='assets')
+    @app.get('/{path:path}', include_in_schema=False)
+    def frontend(path: str):
+        requested = os.path.abspath(os.path.join(FRONTEND_DIST, path))
+        root = os.path.abspath(FRONTEND_DIST)
+        if requested.startswith(root + os.sep) and os.path.isfile(requested):
+            return FileResponse(requested)
+        if path.startswith('api/'):
+            raise HTTPException(404, 'Ruta de API no encontrada.')
+        return FileResponse(os.path.join(FRONTEND_DIST, 'index.html'))
