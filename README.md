@@ -8,7 +8,7 @@ Tecnologías: React 19 + Vite 7 (JavaScript), CSS responsivo, PWA instalable, Fa
 
 - **Menú público sin login**, carrito, formulario de encargo y folio del pedido.
 - **Administradora con inicio de sesión** (usuario inicial por variables de entorno).
-- **Catálogo de productos** editable: nombre, precio, categoría, descripción, emoji y visibilidad; comienza con galleta clásica $20 y de chocolate $25.
+- **Catálogo de productos** editable: nombre, precio, categoría, descripción, foto y visibilidad; comienza con galleta clásica $20 y de chocolate $25.
 - **Pedidos** provenientes de catálogo, escuela o Instagram; nombre, teléfono, fecha del encargo (automática), fecha de entrega, lugar, notas, partidas y estados.
 - **Confirmación manual:** pedido nuevo → confirmado → preparando → listo → entregado. Pedidos no confirmados no entran en entregas.
 - **Plan de horneado diario** que agrupa unidades por producto y distingue confirmadas / por confirmar.
@@ -18,6 +18,7 @@ Tecnologías: React 19 + Vite 7 (JavaScript), CSS responsivo, PWA instalable, Fa
 - **Una sola URL** en producción: Docker compila React y FastAPI entrega frontend y API desde el mismo dominio; la sesión no requiere CORS entre subdominios.
 
 Las bases de datos existentes conservan la antigua columna de hora de entrega, pero la aplicación ya no la utiliza ni la elimina automáticamente.
+Las fotos se eligen de la galería o la cámara, se reducen en el dispositivo a un máximo de 800 × 800 píxeles y 300 KB, y se guardan en PostgreSQL. Los productos sin foto conservan su emoji.
 
 ## Arquitectura
 
@@ -70,7 +71,7 @@ npm install
 npm run dev
 ```
 
-Abrir http://localhost:5173 para ver el menú público; «Administrar» lleva al login. Los datos de administración son los configurados en `.env` antes del primer arranque.
+Abrir http://localhost:5173 para ver el menú público y http://localhost:5173/admin para acceder a la administración. Los datos de administración son los configurados en `.env` antes del primer arranque.
 
 > La cuenta inicial se crea solo si no existe ningún usuario. Cambiar ADMIN_PASSWORD después no modifica la contraseña ya almacenada en la BD. No compartir `.env`.
 
@@ -89,7 +90,7 @@ APP_ENV=production
 ```
 
 4. Habilitar dominio HTTPS para el servicio y verificar `/api/health`.
-5. Entrar a `https://TU-DOMINIO/`, verificar menú y luego «Administrar».
+5. Entrar a `https://TU-DOMINIO/` para el menú y a `https://TU-DOMINIO/admin` para administrar.
 6. En iPhone: Safari → Compartir → «Agregar a pantalla de inicio». En Android: Chrome → «Instalar aplicación» o «Agregar a pantalla principal».
 
 ## Vista previa visual
@@ -102,7 +103,7 @@ Consultar `PRUEBAS_QA.md` para el plan inicial de pruebas funcionales y segurida
 
 Esta es una **base de MVP**, no una versión auditada para manejar ventas reales sin revisión. Antes de abrir el catálogo públicamente: poner **migraciones Alembic**, respaldos PostgreSQL, restricciones anti-spam persistentes (Redis/servicio de rate limit, CAPTCHA o verificación), monitoreo/logs, pruebas automáticas, política de privacidad y reglas de aceptación de pedidos. La limitación actual de pedidos públicos es **en memoria por proceso**, así que se reinicia al desplegar y no es suficiente frente a abuso.
 
-**No incluye todavía:** fotografías reales/subida de imágenes, costos por receta/inventario, pasarela de pagos, abonos parciales, notificaciones automáticas a Instagram/WhatsApp, edición del pedido después de enviado, estados en tiempo real, roles múltiples, permisos específicos, cierre de caja, modo offline para pedidos o mapas/rutas físicas. La PWA instala la interfaz, pero las acciones requieren conexión.
+**No incluye todavía:** costos por receta/inventario, pasarela de pagos, abonos parciales, notificaciones automáticas a Instagram/WhatsApp, edición del pedido después de enviado, estados en tiempo real, roles múltiples, permisos específicos, cierre de caja, modo offline para pedidos o mapas/rutas físicas. La PWA instala la interfaz, pero las acciones requieren conexión.
 
 **Contabilidad:** "Ventas cobradas" son los pedidos marcados como pagados, agrupados por *fecha de cobro*. "Flujo neto" = cobros - gastos totales documentados. "Saldo operativo" = cobros - gastos (excepto compras categorizadas como equipo). Ninguno es por sí solo utilidad contable; para utilidad neta real es necesario costeo por receta, inventario, merma, ventas devengadas, depreciación y otros gastos. Si se pagan ingredientes en un mes y se venden galletas en otro, estos indicadores son flujo y NO margen real.
 

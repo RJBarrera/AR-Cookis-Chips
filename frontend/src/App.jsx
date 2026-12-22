@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   BadgeCheck,
   CalendarDays,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -15,6 +16,7 @@ import {
   CreditCard,
   Heart,
   Home,
+  Instagram,
   LayoutDashboard,
   LogIn,
   LogOut,
@@ -29,13 +31,13 @@ import {
   Sparkles,
   TrendingUp,
   Truck,
-  User,
   Users,
   Wallet,
   X,
 } from "lucide-react";
 
 const TZ = "America/Mazatlan";
+const INSTAGRAM_URL = "https://www.instagram.com/arcookieschip/";
 const money = (cents = 0) =>
   new Intl.NumberFormat("es-MX", {
     style: "currency",
@@ -119,7 +121,7 @@ function Brand({ small = false }) {
   return (
     <div className={"brand " + (small ? "brand-small" : "")}>
       <span className="brand-mark">
-        <Cookie size={small ? 23 : 28} strokeWidth={1.8} />
+        <img src="/logo-instagram.png" alt="" />
       </span>
       <span className="brand-words">
         <strong>
@@ -221,6 +223,53 @@ function Input({ label, fieldClassName = "", ...props }) {
     </label>
   );
 }
+function ProductPicture({ product, className = "" }) {
+  return product.image_url ? (
+    <img className={className} src={product.image_url} alt={`Foto de ${product.name}`} loading="lazy" decoding="async" />
+  ) : (
+    <span className={className}>{product.emoji || "🍪"}</span>
+  );
+}
+
+async function prepareProductImage(file) {
+  if ((file.type && !file.type.startsWith("image/")) || file.size > 20 * 1024 * 1024) {
+    throw new Error("Selecciona una imagen de máximo 20 MB.");
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error("No se pudo abrir la imagen. Prueba con otra foto."));
+      image.src = url;
+    });
+    if (!image.naturalWidth || !image.naturalHeight) {
+      throw new Error("La imagen no tiene dimensiones válidas.");
+    }
+    let scale = Math.min(1, 800 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("No se pudo preparar la imagen en este dispositivo.");
+    for (let attempt = 0; attempt < 4; attempt++) {
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      for (const quality of [0.82, 0.7, 0.55]) {
+        const encoded = canvas.toDataURL("image/jpeg", quality);
+        const prefix = "data:image/jpeg;base64,";
+        if (!encoded.startsWith(prefix)) throw new Error("Este dispositivo no puede guardar la imagen en JPEG.");
+        const data = encoded.slice(prefix.length);
+        if (data.length <= 400000) return data;
+      }
+      scale *= 0.75;
+    }
+    throw new Error("No se pudo reducir la imagen. Prueba con otra foto.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 function Select({ label, children, ...props }) {
   return (
     <label className="field">
@@ -253,7 +302,7 @@ function CookieArt({ emoji = "🍪", large = false }) {
   );
 }
 
-function Shop({ products, onAdmin, onToast }) {
+function Shop({ products, onToast }) {
   const [cart, setCart] = useState({});
   const [filter, setFilter] = useState("Todos");
   const [checkout, setCheckout] = useState(false);
@@ -310,6 +359,15 @@ function Shop({ products, onAdmin, onToast }) {
           <a href="#como-pedir">Cómo pedir</a>
         </nav>
         <div className="shop-tools">
+          <a
+            className="shop-instagram"
+            href={INSTAGRAM_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Visitar Instagram de AR cookis chips"
+          >
+            <Instagram size={20} />
+          </a>
           <button
             className="cart-toggle"
             onClick={() => qty && setCheckout(true)}
@@ -317,9 +375,6 @@ function Shop({ products, onAdmin, onToast }) {
           >
             <ShoppingBag size={20} />
             {qty > 0 && <b>{qty}</b>}
-          </button>
-          <button className="shop-admin" onClick={onAdmin}>
-            <User size={17} /> Administrar
           </button>
         </div>
       </header>
@@ -381,8 +436,8 @@ function Shop({ products, onAdmin, onToast }) {
             <div className="shop-grid">
               {visible.map((p, i) => (
                 <article className="product-card" key={p.id}>
-                  <div className={"product-visual product-visual-" + (i % 4)}>
-                    <span className="product-emoji">{p.emoji || "🍪"}</span>
+                  <div className={"product-visual product-visual-" + (i % 4) + (p.image_url ? " has-photo" : "")}>
+                    <ProductPicture product={p} className={p.image_url ? "product-photo" : "product-emoji"} />
                     <span className="mini-star">✳</span>
                   </div>
                   <div className="product-info">
@@ -458,7 +513,14 @@ function Shop({ products, onAdmin, onToast }) {
       <footer className="shop-footer">
         <Brand small />
         <span>Un emprendimiento hecho con mucho amor ♡</span>
-        <button onClick={onAdmin}>Acceso administradora</button>
+        <a
+          className="shop-footer-instagram"
+          href={INSTAGRAM_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <Instagram size={18} /> @arcookieschip
+        </a>
       </footer>
       {qty > 0 && (
         <div className="cart-bar">
@@ -485,7 +547,7 @@ function Shop({ products, onAdmin, onToast }) {
                 .filter((p) => cart[p.id] > 0)
                 .map((p) => (
                   <div className="cart-line" key={p.id}>
-                    <span className="cart-line-emoji">{p.emoji}</span>
+                    <span className="cart-line-emoji"><ProductPicture product={p} /></span>
                     <div>
                       <strong>{p.name}</strong>
                       <small>
@@ -561,7 +623,7 @@ function Shop({ products, onAdmin, onToast }) {
         </Modal>
       )}
       {receipt && (
-        <Modal title="¡Pedido recibido!" onClose={() => setReceipt(null)}>
+        <Modal title="¡Pedido recibido!" className="receipt-backdrop" onClose={() => setReceipt(null)}>
           <div className="receipt-success">
             <div className="success-icon">
               <Check size={42} />
@@ -1025,7 +1087,7 @@ function OrderForm({ products, onClose, onSave, onToast }) {
               .map((p) => (
                 <div key={p.id}>
                   <span>
-                    {p.emoji} {p.name} <small>{money(p.price_cents)}</small>
+                    <ProductPicture product={p} className="order-product-image" /> {p.name} <small>{money(p.price_cents)}</small>
                   </span>
                   <div className="counter">
                     <button type="button" onClick={() => add(p.id, -1)}>
@@ -1249,7 +1311,7 @@ function Orders({ orders, products, onRefresh, onToast }) {
     </>
   );
 }
-function Production({ date, setDate, production, orders }) {
+function Production({ date, setDate, production, orders, products }) {
   const units = production.reduce((sum, x) => sum + x.confirmed, 0);
   const pending = production.reduce((sum, x) => sum + x.pending, 0);
   return (
@@ -1302,7 +1364,7 @@ function Production({ date, setDate, production, orders }) {
           production.map((p, i) => (
             <div className="prod-card" key={p.name}>
               <div className={"prod-card-art color-" + (i % 4)}>
-                {i % 3 === 1 ? "🍫" : "🍪"}
+                <ProductPicture product={products.find((item) => item.id === p.product_id) || { name: p.name, emoji: i % 3 === 1 ? "🍫" : "🍪" }} />
               </div>
               <div>
                 <small>{p.name}</small>
@@ -1572,7 +1634,15 @@ function Products({ products, onRefresh, onToast }) {
     is_active: true,
   });
   const [busy, setBusy] = useState(false);
+  const [imageData, setImageData] = useState(undefined);
+  const [imagePreview, setImagePreview] = useState(null);
+  const [preparingImage, setPreparingImage] = useState(false);
+  const imageSelection = useRef(0);
   function open(p) {
+    imageSelection.current++;
+    setPreparingImage(false);
+    setImageData(undefined);
+    setImagePreview(p?.image_url || null);
     setEdit(p || "new");
     setForm(
       p
@@ -1587,18 +1657,41 @@ function Products({ products, onRefresh, onToast }) {
           },
     );
   }
+  function close() {
+    imageSelection.current++;
+    setEdit(null);
+  }
+  async function selectImage(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const selection = ++imageSelection.current;
+    setPreparingImage(true);
+    try {
+      const data = await prepareProductImage(file);
+      if (selection !== imageSelection.current) return;
+      setImageData(data);
+      setImagePreview("data:image/jpeg;base64," + data);
+    } catch (err) {
+      if (selection === imageSelection.current) onToast(err.message, "error");
+    } finally {
+      if (selection === imageSelection.current) setPreparingImage(false);
+    }
+  }
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
     const data = { ...form, price_cents: Math.round(Number(form.price) * 100) };
     delete data.price;
     delete data.id;
+    delete data.image_url;
+    if (imageData !== undefined) data.image_data = imageData;
     try {
       await api(edit === "new" ? "/products" : `/products/${edit.id}`, {
         method: edit === "new" ? "POST" : "PATCH",
         data,
       });
-      setEdit(null);
+      close();
       onRefresh();
       onToast("Producto guardado.");
     } catch (err) {
@@ -1637,7 +1730,9 @@ function Products({ products, onRefresh, onToast }) {
             className={"admin-product " + (!p.is_active ? "inactive" : "")}
             key={p.id}
           >
-            <div className={"admin-prod-cover color-" + (i % 4)}>{p.emoji}</div>
+            <div className={"admin-prod-cover color-" + (i % 4)}>
+              <ProductPicture product={p} className={p.image_url ? "product-photo" : ""} />
+            </div>
             <div className="admin-prod-body">
               <div>
                 <Pill tone={p.is_active ? "mint" : "gray"}>
@@ -1664,7 +1759,7 @@ function Products({ products, onRefresh, onToast }) {
         <Modal
           title={edit === "new" ? "Nueva delicia ♡" : "Editar producto"}
           className="product-form-backdrop"
-          onClose={() => setEdit(null)}
+          onClose={close}
         >
           <form onSubmit={submit} className="modal-content">
             <div className="form-grid">
@@ -1689,13 +1784,36 @@ function Products({ products, onRefresh, onToast }) {
                 value={form.price}
                 onChange={(e) => setForm({ ...form, price: e.target.value })}
               />
-              <Input
-                label="Emoji para identificarlo"
-                value={form.emoji}
-                maxLength="10"
-                onChange={(e) => setForm({ ...form, emoji: e.target.value })}
-              />
             </div>
+            <label className="field product-image-picker">
+              <span>Foto del producto</span>
+              <span className={"product-image-upload" + (preparingImage || busy ? " is-disabled" : "")}>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={selectImage}
+                  disabled={preparingImage || busy}
+                  aria-label="Elegir foto del producto"
+                  aria-describedby="product-image-help"
+                />
+                <span className="product-image-upload-icon"><Camera size={21} /></span>
+                <span className="product-image-upload-copy">
+                  <strong>{imagePreview ? "Cambiar foto" : "Elegir una foto"}</strong>
+                  <small>Galería o cámara</small>
+                </span>
+                <span className="product-image-upload-action">Seleccionar</span>
+              </span>
+              <small id="product-image-help">Tu imagen se reducirá automáticamente.</small>
+            </label>
+            {preparingImage && <p className="product-image-status">Preparando imagen…</p>}
+            {imagePreview && (
+              <div className="product-image-preview">
+                <img src={imagePreview} alt="Vista previa del producto" />
+                <button type="button" onClick={() => { setImageData(null); setImagePreview(null); }} disabled={preparingImage || busy}>
+                  Quitar foto
+                </button>
+              </div>
+            )}
             <label className="field">
               <span>Descripción para el menú</span>
               <textarea
@@ -1716,7 +1834,7 @@ function Products({ products, onRefresh, onToast }) {
               />{" "}
               Visible en el menú público
             </label>
-            <Btn type="submit" disabled={busy}>
+            <Btn type="submit" disabled={busy || preparingImage}>
               {busy ? "Guardando…" : "Guardar producto"}
             </Btn>
           </form>
@@ -1972,7 +2090,9 @@ function Finances({ expenses, report, period, setPeriod, onRefresh, onToast }) {
 export default function App() {
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
-  const [page, setPage] = useState("shop");
+  const [page, setPage] = useState(() =>
+    window.location.pathname.replace(/\/+$/, "") === "/admin" ? "login" : "shop",
+  );
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
   const [expenses, setExpenses] = useState([]);
@@ -1989,7 +2109,9 @@ export default function App() {
     api("/auth/me")
       .then((u) => {
         setUser(u);
-        setPage("dashboard");
+        if (window.location.pathname.replace(/\/+$/, "") === "/admin") {
+          setPage("dashboard");
+        }
       })
       .catch(() => {})
       .finally(() => setAuthChecked(true));
@@ -2038,8 +2160,7 @@ export default function App() {
       await api("/auth/logout", { method: "POST" });
     } finally {
       setUser(null);
-      setPage("shop");
-      refresh();
+      window.location.assign("/");
     }
   }
   if (!authChecked)
@@ -2054,7 +2175,6 @@ export default function App() {
       <>
         <Shop
           products={products.filter((p) => p.is_active)}
-          onAdmin={() => setPage(user ? "dashboard" : "login")}
           onToast={notify}
         />
         {toast && <div className={"toast " + toast.type}>{toast.message}</div>}
@@ -2069,7 +2189,7 @@ export default function App() {
             setPage("dashboard");
             refresh();
           }}
-          onClose={() => setPage("shop")}
+          onClose={() => window.location.assign("/")}
           onToast={notify}
         />
         {toast && <div className={"toast " + toast.type}>{toast.message}</div>}
@@ -2084,7 +2204,7 @@ export default function App() {
           <div>
             <button
               className="icon-btn"
-              onClick={() => setPage("shop")}
+              onClick={() => window.location.assign("/")}
               title="Ver menú público"
             >
               <ShoppingBag size={20} />
@@ -2101,7 +2221,7 @@ export default function App() {
             </span>
           </div>
           <div>
-            <button className="top-store-link" onClick={() => setPage("shop")}>
+            <button className="top-store-link" onClick={() => window.location.assign("/")}>
               <ShoppingBag size={17} /> Ver menú público{" "}
               <ArrowUpRight size={15} />
             </button>
@@ -2129,6 +2249,7 @@ export default function App() {
           )}
           {page === "production" && (
             <Production
+              products={products}
               date={date}
               setDate={setDate}
               production={production}

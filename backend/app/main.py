@@ -1,8 +1,11 @@
+import base64
+import binascii
 import os
 import secrets
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, timezone
+from io import BytesIO
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
 
@@ -11,12 +14,13 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+from PIL import Image, UnidentifiedImageError
 from pwdlib import PasswordHash
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .db import Base, SessionLocal, engine, get_db
-from .models import Expense, Order, OrderItem, Product, User, utcnow
+from .models import Expense, Order, OrderItem, Product, ProductImage, User, utcnow
 
 TZ = ZoneInfo('America/Mazatlan')
 PRODUCTION = os.getenv('APP_ENV', 'development').lower() == 'production'
@@ -39,6 +43,7 @@ class ProductIn(BaseModel):
     emoji: str = Field(default='🍪', max_length=10)
     price_cents: int = Field(gt=0, le=100000000)
     is_active: bool = True
+    image_data: str | None = Field(default=None, max_length=400000)
 
 class ProductPatch(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
@@ -47,6 +52,7 @@ class ProductPatch(BaseModel):
     emoji: str | None = Field(default=None, max_length=10)
     price_cents: int | None = Field(default=None, gt=0, le=100000000)
     is_active: bool | None = None
+    image_data: str | None = Field(default=None, max_length=400000)
 
 class ItemIn(BaseModel):
     product_id: int
@@ -84,7 +90,30 @@ class ExpenseIn(BaseModel):
 
 def product_out(p: Product):
     return {'id': p.id, 'name': p.name, 'description': p.description, 'category': p.category,
-            'emoji': p.emoji, 'price_cents': p.price_cents, 'is_active': p.is_active}
+            'emoji': p.emoji, 'price_cents': p.price_cents, 'is_active': p.is_active,
+            'image_url': f'/api/product-images/{p.id}/{p.image.revision}' if p.image else None}
+
+def decode_product_image(data: str) -> bytes:
+    try:
+        content = base64.b64decode(data, validate=True)
+        if not content or len(content) > 300000:
+            raise ValueError('Tamaño de imagen inválido')
+        with Image.open(BytesIO(content)) as image:
+            if image.format != 'JPEG' or image.width > 800 or image.height > 800:
+                raise ValueError('Formato o dimensiones de imagen inválidos')
+            image.load()
+    except (binascii.Error, ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
+        raise HTTPException(422, 'La imagen debe ser JPEG, medir hasta 800 × 800 píxeles y pesar máximo 300 KB.') from exc
+    return content
+
+def set_product_image(product: Product, content: bytes | None):
+    if content is None:
+        product.image = None
+    elif product.image is None:
+        product.image = ProductImage(content=content, revision=secrets.token_hex(16))
+    else:
+        product.image.content = content
+        product.image.revision = secrets.token_hex(16)
 
 def order_out(o: Order):
     return {'id': o.id, 'code': o.code, 'customer_name': o.customer_name,
@@ -188,13 +217,26 @@ def public_products(db: Session = Depends(get_db)):
     products = db.scalars(select(Product).where(Product.is_active.is_(True)).order_by(Product.id)).all()
     return [product_out(p) for p in products]
 
+@app.get('/api/product-images/{pid}/{revision}')
+def product_image(pid: int, revision: str, request: Request, db: Session = Depends(get_db)):
+    product = db.get(Product, pid)
+    if not product or not product.image or product.image.revision != revision:
+        raise HTTPException(404, 'Imagen no encontrada.')
+    if not product.is_active:
+        current_user(request, db)
+    return Response(content=product.image.content, media_type='image/jpeg',
+                    headers={'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff'})
+
 @app.get('/api/products')
 def products(db: Session = Depends(get_db), _: User = Depends(current_user)):
     return [product_out(p) for p in db.scalars(select(Product).order_by(Product.id.desc())).all()]
 
 @app.post('/api/products', status_code=201)
 def create_product(data: ProductIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    p = Product(**data.model_dump())
+    content = decode_product_image(data.image_data) if data.image_data is not None else None
+    p = Product(**data.model_dump(exclude={'image_data'}))
+    if content is not None:
+        set_product_image(p, content)
     db.add(p)
     db.commit()
     db.refresh(p)
@@ -205,7 +247,11 @@ def edit_product(pid: int, data: ProductPatch, db: Session = Depends(get_db), _:
     p = db.get(Product, pid)
     if not p:
         raise HTTPException(404, 'Producto no encontrado.')
-    for k, v in data.model_dump(exclude_unset=True).items():
+    changes = data.model_dump(exclude_unset=True)
+    if 'image_data' in changes:
+        image_data = changes.pop('image_data')
+        set_product_image(p, decode_product_image(image_data) if image_data is not None else None)
+    for k, v in changes.items():
         if v is not None:
             setattr(p, k, v)
     db.commit()

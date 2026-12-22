@@ -6,3 +6,4 @@ pydantic
 pwdlib[argon2]
 PyJWT
 python-dotenv
+Pillow

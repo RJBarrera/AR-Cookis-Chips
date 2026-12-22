@@ -28,6 +28,7 @@ La aplicación es un regalo del familiar que está construyendo el sistema. La p
 - Entrega: solo pedidos en estado confirmed/preparing/ready. Al marcar entregado y pagado se actualizan ambas condiciones de manera atómica. Si entregado sin pago, después se puede marcar pagado.
 - Finanzas: registrar gastos clasificados; reportes de dinero cobrado por la fecha de cobro y egresos por la fecha registrada. Diferenciar flujo de caja, saldo operativo y utilidad contable real.
 - Productos: al cambiar el precio se conserva el precio original de los artículos ya encargados (snapshot de líneas del pedido).
+- Fotos de productos: se comprimen en el dispositivo y se guardan en PostgreSQL; los productos sin foto conservan su emoji.
 - Privacidad: teléfonos y datos de compradores solo visibles en zona administradora; sin cuentas para compradores.
 
 ## Estructura de código

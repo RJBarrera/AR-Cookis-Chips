@@ -1,5 +1,5 @@
 from datetime import datetime, timezone, date
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
 
@@ -24,6 +24,15 @@ class Product(Base):
     price_cents: Mapped[int] = mapped_column(Integer)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    image: Mapped['ProductImage | None'] = relationship(
+        back_populates='product', uselist=False, cascade='all, delete-orphan', lazy='selectin')
+
+class ProductImage(Base):
+    __tablename__ = 'product_images'
+    product_id: Mapped[int] = mapped_column(ForeignKey('products.id', ondelete='CASCADE'), primary_key=True)
+    revision: Mapped[str] = mapped_column(String(32))
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    product: Mapped[Product] = relationship(back_populates='image')
 
 class Order(Base):
     __tablename__ = 'orders'
