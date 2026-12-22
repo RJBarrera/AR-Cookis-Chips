@@ -1578,18 +1578,28 @@ h2 em,
 .order-products > strong {
   font-size: 13px;
 }
-.order-products > div {
+.order-products-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 176px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.order-products-list > div {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 52px;
+  box-sizing: border-box;
   padding: 11px 0;
   border-bottom: 1px solid #f3e7f0;
   gap: 12px;
 }
-.order-products > div > span {
+.order-products-list > div > span {
   font-size: 12px;
 }
-.order-products > div > span small {
+.order-products-list > div > span small {
   color: #af9aaf;
   margin-left: 8px;
 }
@@ -2951,5 +2961,129 @@ h2 em,
   }
   .checkout-backdrop .total-line {
     padding: 10px 0;
+  }
+  .manual-order-backdrop,
+  .product-form-backdrop,
+  .expense-form-backdrop {
+    align-items: center;
+    padding: max(0rem, env(safe-area-inset-top)) 15px
+      max(5rem, env(safe-area-inset-bottom));
+  }
+  .manual-order-backdrop .modal,
+  .product-form-backdrop .modal,
+  .expense-form-backdrop .modal {
+    max-height: calc(
+      100dvh - max(0rem, env(safe-area-inset-top)) -
+        max(6rem, env(safe-area-inset-bottom))
+    );
+  }
+  .manual-order-backdrop .modal-top,
+  .product-form-backdrop .modal-top,
+  .expense-form-backdrop .modal-top {
+    padding: 15px 17px;
+  }
+  .manual-order-backdrop .modal-content,
+  .product-form-backdrop .modal-content,
+  .expense-form-backdrop .modal-content {
+    padding: 14px 17px 17px;
+    gap: 11px;
+  }
+  .manual-order-backdrop .total-line {
+    padding: 10px 0;
+  }
+}
+
+@media (max-width: 650px) {
+  .eyebrow,
+  .brand-words small,
+  .pill,
+  .cart-toggle b,
+  .hero-note,
+  .hero-floating,
+  .floating-top,
+  .floating-bottom,
+  .product-category,
+  .category-chip,
+  .product-info p,
+  .how-steps small,
+  .shop-footer > span,
+  .shop-footer button,
+  .cart-bar span,
+  .cart-bar .btn,
+  .cart-line small,
+  .disclaimer,
+  .receipt-code,
+  .side-overline,
+  .side-inspire small,
+  .side-user strong,
+  .side-user small,
+  .admin-top > div:first-child span,
+  .top-store-link,
+  .soft-date,
+  .metric-top > span,
+  .metric > small,
+  .link-btn,
+  .production-mini strong,
+  .orders-mini strong,
+  .production-mini small,
+  .orders-mini small,
+  .mini-meta .pill,
+  .attention small,
+  .dashboard-hero p,
+  .dashboard-hero .btn,
+  .dashboard-bottom p,
+  .page-title p,
+  .field > span,
+  .bottom-nav small,
+  .tab-strip button,
+  .order-main strong,
+  .order-main small,
+  .order-detail,
+  .order-detail small,
+  .order-detail strong,
+  .order-actions .pill,
+  .small-action,
+  .paid-indicator,
+  .production-banner > div > span,
+  .production-banner p,
+  .prod-card small,
+  .prod-card h3 span,
+  .prod-pending,
+  .prod-ok,
+  .hint-panel p,
+  .flow-progress .link-btn,
+  .delivery-start p,
+  .delivery-card-top > span,
+  .delivery-person small,
+  .delivery-place small,
+  .delivery-note,
+  .admin-prod-cat,
+  .admin-prod-body p,
+  .admin-prod-bottom button,
+  .report-filter button,
+  .report-filter span,
+  .bar-col small,
+  .chart-caption,
+  .expense-list strong,
+  .expense-list small,
+  .expense-list b,
+  .login-card > small {
+    font-size: 12px;
+  }
+  .brand-words small {
+    letter-spacing: 0.08em;
+  }
+  :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]) {
+    min-width: 0;
+    font-size: 16px;
+  }
+  .bar-chart {
+    overflow-x: auto;
+  }
+  .bar-col {
+    flex: 0 0 24px;
+  }
+  .bar-col small {
+    margin-bottom: 0;
   }
 }

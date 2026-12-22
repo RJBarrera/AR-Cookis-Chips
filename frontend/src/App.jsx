@@ -968,7 +968,7 @@ function OrderForm({ products, onClose, onSave, onToast }) {
     }
   }
   return (
-    <Modal title="Nuevo pedido manual" wide onClose={onClose}>
+    <Modal title="Nuevo pedido manual" className="manual-order-backdrop" wide onClose={onClose}>
       <form onSubmit={submit} className="modal-content">
         <div className="form-grid">
           <Input
@@ -1035,24 +1035,26 @@ function OrderForm({ products, onClose, onSave, onToast }) {
         </label>
         <div className="order-products">
           <strong>¿Qué productos pidió?</strong>
-          {products
-            .filter((p) => p.is_active)
-            .map((p) => (
-              <div key={p.id}>
-                <span>
-                  {p.emoji} {p.name} <small>{money(p.price_cents)}</small>
-                </span>
-                <div className="counter">
-                  <button type="button" onClick={() => add(p.id, -1)}>
-                    <Minus size={16} />
-                  </button>
-                  <b>{cart[p.id] || 0}</b>
-                  <button type="button" onClick={() => add(p.id, 1)}>
-                    <Plus size={16} />
-                  </button>
+          <div className="order-products-list" role="region" aria-label="Productos disponibles" tabIndex={0}>
+            {products
+              .filter((p) => p.is_active)
+              .map((p) => (
+                <div key={p.id}>
+                  <span>
+                    {p.emoji} {p.name} <small>{money(p.price_cents)}</small>
+                  </span>
+                  <div className="counter">
+                    <button type="button" onClick={() => add(p.id, -1)}>
+                      <Minus size={16} />
+                    </button>
+                    <b>{cart[p.id] || 0}</b>
+                    <button type="button" onClick={() => add(p.id, 1)}>
+                      <Plus size={16} />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+          </div>
         </div>
         <div className="total-line">
           <span>Total del pedido</span>
@@ -1677,6 +1679,7 @@ function Products({ products, onRefresh, onToast }) {
       {edit && (
         <Modal
           title={edit === "new" ? "Nueva delicia ♡" : "Editar producto"}
+          className="product-form-backdrop"
           onClose={() => setEdit(null)}
         >
           <form onSubmit={submit} className="modal-content">
@@ -1932,7 +1935,7 @@ function Finances({ expenses, report, period, setPeriod, onRefresh, onToast }) {
         </div>
       </div>
       {show && (
-        <Modal title="Registrar un gasto" onClose={() => setShow(false)}>
+        <Modal title="Registrar un gasto" className="expense-form-backdrop" onClose={() => setShow(false)}>
           <form onSubmit={submit} className="modal-content">
             <Input
               label="¿En qué gastaste?"
