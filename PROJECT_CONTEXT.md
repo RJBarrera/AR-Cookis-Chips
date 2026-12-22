@@ -20,7 +20,7 @@ La aplicación es un regalo del familiar que está construyendo el sistema. La p
 
 ## Reglas de negocio incorporadas
 
-- Catálogo sin login: selección de productos, carrito, datos del cliente, fecha y lugar; folio y estado `pending` al crear.
+- Catálogo sin login: selección de productos, carrito, datos del cliente, fecha de entrega sin hora y lugar; folio y estado `pending` al crear.
 - Pedidos manuales: origen escuela, Instagram, otro; la fecha de solicitud se registra automáticamente.
 - Estados admitidos: pending → confirmed → preparing → ready → delivered; cancelación antes de entrega; permite confirmar → ready mediante preparación intermedia.
 - Un pedido nuevo **no se toma como confirmado**, para evitar preparar órdenes falsas.

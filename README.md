@@ -9,13 +9,15 @@ Tecnologías: React 19 + Vite 7 (JavaScript), CSS responsivo, PWA instalable, Fa
 - **Menú público sin login**, carrito, formulario de encargo y folio del pedido.
 - **Administradora con inicio de sesión** (usuario inicial por variables de entorno).
 - **Catálogo de productos** editable: nombre, precio, categoría, descripción, emoji y visibilidad; comienza con galleta clásica $20 y de chocolate $25.
-- **Pedidos** provenientes de catálogo, escuela o Instagram; nombre, teléfono, fecha del encargo (automática), fecha/hora de entrega, lugar, notas, partidas y estados.
+- **Pedidos** provenientes de catálogo, escuela o Instagram; nombre, teléfono, fecha del encargo (automática), fecha de entrega, lugar, notas, partidas y estados.
 - **Confirmación manual:** pedido nuevo → confirmado → preparando → listo → entregado. Pedidos no confirmados no entran en entregas.
 - **Plan de horneado diario** que agrupa unidades por producto y distingue confirmadas / por confirmar.
 - **Modo entregas secuenciales**, con contacto por WhatsApp, importe a cobrar y botones «Entregado y pagado», «Entregado, cobro pendiente» y «Saltar».
 - **Gastos** por categoría, incluyendo inversión en equipo; **reportes** de día/semana/mes sobre *pedidos cobrados*.
 - **PWA:** se puede agregar a la pantalla de inicio en teléfonos compatibles, bajo HTTPS.
 - **Una sola URL** en producción: Docker compila React y FastAPI entrega frontend y API desde el mismo dominio; la sesión no requiere CORS entre subdominios.
+
+Las bases de datos existentes conservan la antigua columna de hora de entrega, pero la aplicación ya no la utiliza ni la elimina automáticamente.
 
 ## Arquitectura
 

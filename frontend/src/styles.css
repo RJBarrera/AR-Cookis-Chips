@@ -253,6 +253,9 @@ h2 em,
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
+.checkout-backdrop .checkout-date {
+  grid-column: 1 / -1;
+}
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -2962,8 +2965,7 @@ h2 em,
   .checkout-backdrop .total-line {
     padding: 10px 0;
   }
-  .checkout-backdrop .checkout-date-time,
-  .manual-order-backdrop .manual-order-date-time {
+  .manual-order-backdrop .manual-order-date {
     grid-column: 1 / -1;
   }
   .manual-order-backdrop,
@@ -3084,21 +3086,18 @@ h2 em,
   .modal-content .form-grid {
     min-width: 0;
   }
-  input[type="date"],
-  input[type="time"] {
+  input[type="date"] {
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
     -webkit-appearance: none;
     appearance: none;
   }
-  .field input[type="date"],
-  .field input[type="time"] {
+  .field input[type="date"] {
     display: block;
     width: 100%;
   }
-  input[type="date"]::-webkit-date-and-time-value,
-  input[type="time"]::-webkit-date-and-time-value {
+  input[type="date"]::-webkit-date-and-time-value {
     min-width: 0;
     text-align: left;
   }

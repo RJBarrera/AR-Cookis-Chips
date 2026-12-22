@@ -56,7 +56,6 @@ class OrderIn(BaseModel):
     customer_name: str = Field(min_length=2, max_length=120)
     customer_phone: str = Field(min_length=10, max_length=20)
     requested_date: date
-    requested_time: str | None = None
     delivery_place: str = Field(default='Por acordar', max_length=180)
     notes: str = Field(default='', max_length=1500)
     items: list[ItemIn] = Field(min_length=1, max_length=30)
@@ -69,16 +68,6 @@ class OrderIn(BaseModel):
         if not 10 <= len(digits) <= 15:
             raise ValueError('Ingresar un teléfono válido de 10 a 15 dígitos.')
         return v.strip()
-
-    @field_validator('requested_time')
-    @classmethod
-    def validate_time(cls, v):
-        if v:
-            try:
-                time.fromisoformat(v)
-            except ValueError as exc:
-                raise ValueError('Hora requerida en formato HH:MM.') from exc
-        return v
 
 class StatusIn(BaseModel):
     status: str
@@ -100,7 +89,7 @@ def product_out(p: Product):
 def order_out(o: Order):
     return {'id': o.id, 'code': o.code, 'customer_name': o.customer_name,
             'customer_phone': o.customer_phone, 'requested_date': o.requested_date.isoformat(),
-            'requested_time': o.requested_time, 'delivery_place': o.delivery_place,
+            'delivery_place': o.delivery_place,
             'notes': o.notes, 'source': o.source, 'status': o.status,
             'payment_status': o.payment_status, 'total_cents': o.total_cents,
             'created_at': o.created_at.isoformat(),
@@ -242,7 +231,7 @@ def create_order(data: OrderIn, db: Session, source: str):
     total = sum(i.unit_price_cents * i.quantity for i in items)
     code = 'AR-' + datetime.now(TZ).strftime('%y%m%d') + '-' + secrets.token_hex(3).upper()
     o = Order(code=code, customer_name=data.customer_name.strip(), customer_phone=data.customer_phone,
-              requested_date=data.requested_date, requested_time=data.requested_time,
+              requested_date=data.requested_date,
               delivery_place=data.delivery_place.strip() or 'Por acordar', notes=data.notes.strip(),
               source=source, total_cents=total, status='pending', items=items)
     db.add(o)
@@ -270,7 +259,7 @@ def manual_order(data: OrderIn, db: Session = Depends(get_db), _: User = Depends
 @app.get('/api/orders')
 def orders(date_filter: date | None = None, status: str | None = None,
            db: Session = Depends(get_db), _: User = Depends(current_user)):
-    stmt = select(Order).order_by(Order.requested_date.desc(), Order.requested_time, Order.created_at.desc())
+    stmt = select(Order).order_by(Order.requested_date.desc(), Order.created_at.desc())
     if date_filter:
         stmt = stmt.where(Order.requested_date == date_filter)
     if status:
@@ -332,7 +321,7 @@ def production(delivery_date: date, db: Session = Depends(get_db), _: User = Dep
 @app.get('/api/deliveries')
 def deliveries(delivery_date: date, db: Session = Depends(get_db), _: User = Depends(current_user)):
     stmt = select(Order).where(Order.requested_date == delivery_date,
-                               Order.status.in_(('confirmed','preparing','ready'))).order_by(Order.requested_time, Order.created_at)
+                               Order.status.in_(('confirmed','preparing','ready'))).order_by(Order.created_at)
     return [order_out(o) for o in db.scalars(stmt).all()]
 
 @app.get('/api/expenses')

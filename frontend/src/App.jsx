@@ -11,7 +11,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
-  Clock3,
   Cookie,
   CreditCard,
   Heart,
@@ -85,7 +84,6 @@ const blankOrder = {
   customer_name: "",
   customer_phone: "",
   requested_date: today(),
-  requested_time: "",
   delivery_place: "Escuela",
   notes: "",
   source: "instagram",
@@ -525,21 +523,12 @@ function Shop({ products, onAdmin, onToast }) {
               <Input
                 required
                 label="Fecha que lo necesitas"
-                fieldClassName="checkout-date-time"
+                fieldClassName="checkout-date"
                 type="date"
                 min={today()}
                 value={form.requested_date}
                 onChange={(e) =>
                   setForm({ ...form, requested_date: e.target.value })
-                }
-              />
-              <Input
-                label="Hora aproximada"
-                fieldClassName="checkout-date-time"
-                type="time"
-                value={form.requested_time}
-                onChange={(e) =>
-                  setForm({ ...form, requested_time: e.target.value })
                 }
               />
             </div>
@@ -995,21 +984,12 @@ function OrderForm({ products, onClose, onSave, onToast }) {
           <Input
             required
             label="Fecha de entrega"
-            fieldClassName="manual-order-date-time"
+            fieldClassName="manual-order-date"
             type="date"
             min={today()}
             value={form.requested_date}
             onChange={(e) =>
               setForm({ ...form, requested_date: e.target.value })
-            }
-          />
-          <Input
-            label="Hora"
-            fieldClassName="manual-order-date-time"
-            type="time"
-            value={form.requested_time}
-            onChange={(e) =>
-              setForm({ ...form, requested_time: e.target.value })
             }
           />
           <Select
@@ -1170,7 +1150,7 @@ function Orders({ orders, products, onRefresh, onToast }) {
                 <div className="order-detail">
                   <small>Entrega</small>
                   <strong>
-                    {humanDate(o.requested_date)} {o.requested_time || ""}
+                    {humanDate(o.requested_date)}
                   </strong>
                 </div>
                 <div className="order-detail">
@@ -1477,7 +1457,7 @@ function Deliveries({ date, setDate, onRefresh, onToast }) {
             <div className="delivery-card-top">
               <span>PRÓXIMA ENTREGA</span>
               <Pill tone="mint">
-                {order.requested_time || "Hora por acordar"}
+                {humanDate(order.requested_date)}
               </Pill>
             </div>
             <div className="delivery-person">

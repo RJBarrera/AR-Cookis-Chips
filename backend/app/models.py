@@ -32,7 +32,6 @@ class Order(Base):
     customer_name: Mapped[str] = mapped_column(String(120))
     customer_phone: Mapped[str] = mapped_column(String(20))
     requested_date: Mapped[date] = mapped_column(Date, index=True)
-    requested_time: Mapped[str | None] = mapped_column(String(5), nullable=True)
     delivery_place: Mapped[str] = mapped_column(String(180), default='Por acordar')
     notes: Mapped[str] = mapped_column(Text, default='')
     source: Mapped[str] = mapped_column(String(30), default='catalogo')
