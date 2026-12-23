@@ -2655,6 +2655,12 @@ h2 em,
     padding: 28px 22px;
     text-align: center;
   }
+  .shop-footer .brand {
+    gap: 8px;
+  }
+  .shop-footer .brand-words {
+    text-align: left;
+  }
   .shop-footer > span {
     width: 100%;
     line-height: 1.5;
