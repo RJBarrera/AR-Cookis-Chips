@@ -3638,6 +3638,16 @@ h2 em,
         max(6rem, env(safe-area-inset-bottom))
     );
   }
+  .manual-order-backdrop.edit-order-backdrop {
+    padding: max(12px, env(safe-area-inset-top)) 15px
+      max(12px, env(safe-area-inset-bottom));
+  }
+  .manual-order-backdrop.edit-order-backdrop .modal {
+    max-height: calc(
+      100dvh - max(12px, env(safe-area-inset-top)) -
+        max(12px, env(safe-area-inset-bottom))
+    );
+  }
   .manual-order-backdrop .modal-top,
   .product-form-backdrop .modal-top,
   .expense-form-backdrop .modal-top {

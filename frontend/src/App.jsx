@@ -1618,7 +1618,7 @@ function EditOrderForm({ order, products, onClose, onSave, onRefresh, onToast })
     );
   }
   return (
-    <Modal title={`Editar pedido ${order.code}`} className="manual-order-backdrop" wide onClose={onClose}>
+    <Modal title={`Editar pedido ${order.code}`} className="manual-order-backdrop edit-order-backdrop" wide onClose={onClose}>
       <form onSubmit={submit} className="modal-content">
         <div className="form-grid">
           <Input required label="Nombre de cliente" value={form.customer_name} onChange={(event) => setForm({ ...form, customer_name: event.target.value })} />
