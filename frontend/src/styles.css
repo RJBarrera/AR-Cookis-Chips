@@ -2649,13 +2649,15 @@ h2 em,
     font-size: 12px;
   }
   .shop-footer {
-    gap: 13px;
-    flex-wrap: wrap;
-    padding: 22px;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 28px 22px;
+    text-align: center;
   }
   .shop-footer > span {
     width: 100%;
-    order: 3;
+    line-height: 1.5;
   }
   .cart-bar {
     bottom: 13px;
