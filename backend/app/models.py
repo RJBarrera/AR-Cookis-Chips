@@ -61,6 +61,16 @@ class OrderItem(Base):
     unit_price_cents: Mapped[int] = mapped_column(Integer)
     quantity: Mapped[int] = mapped_column(Integer)
     order: Mapped[Order] = relationship(back_populates='items')
+    extras: Mapped[list['OrderItemExtra']] = relationship(
+        back_populates='item', cascade='all, delete-orphan', lazy='selectin')
+
+class OrderItemExtra(Base):
+    __tablename__ = 'order_item_extras'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_item_id: Mapped[int] = mapped_column(ForeignKey('order_items.id', ondelete='CASCADE'), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    price_cents: Mapped[int] = mapped_column(Integer)
+    item: Mapped[OrderItem] = relationship(back_populates='extras')
 
 class Expense(Base):
     __tablename__ = 'expenses'

@@ -10,7 +10,10 @@ Tecnologías: React 19 + Vite 7 (JavaScript), CSS responsivo, PWA instalable, Fa
 - **Administradora con inicio de sesión** (usuario inicial por variables de entorno).
 - **Catálogo de productos** editable: nombre, precio, categoría, descripción, foto y visibilidad; comienza con galleta clásica $20 y de chocolate $25.
 - **Pedidos** provenientes de catálogo, escuela o Instagram; nombre, teléfono, fecha del encargo (automática), fecha de entrega, lugar, notas, partidas y estados.
+- **Ingredientes extras por unidad:** selecciona un producto en el pedido para elegir Extra Chip y Extra M&M; cuestan $5 MXN cada uno y pueden combinarse. El servidor calcula el total y conserva los extras y sus precios históricos.
+- **Calendario uniforme** para seleccionar fechas de pedidos, producción, entregas y gastos; los pedidos no admiten fechas de entrega anteriores al día actual.
 - **Confirmación manual:** pedido nuevo → confirmado → preparando → listo → entregado. Pedidos no confirmados no entran en entregas.
+- **Mensajes por WhatsApp:** consultar los datos de un pedido pendiente o avisar que está listo mediante mensajes prellenados; el envío y el cambio de estado se realizan por separado.
 - **Plan de horneado diario** que agrupa unidades por producto y distingue confirmadas / por confirmar.
 - **Modo entregas secuenciales**, con contacto por WhatsApp, importe a cobrar y botones «Entregado y pagado», «Entregado, cobro pendiente» y «Saltar».
 - **Gastos** por categoría, incluyendo inversión en equipo; **reportes** de día/semana/mes sobre *pedidos cobrados*.
@@ -18,6 +21,7 @@ Tecnologías: React 19 + Vite 7 (JavaScript), CSS responsivo, PWA instalable, Fa
 - **Una sola URL** en producción: Docker compila React y FastAPI entrega frontend y API desde el mismo dominio; la sesión no requiere CORS entre subdominios.
 
 Las bases de datos existentes conservan la antigua columna de hora de entrega, pero la aplicación ya no la utiliza ni la elimina automáticamente.
+Al iniciar, la aplicación crea la tabla nueva `order_item_extras` si no existe; la cuenta de PostgreSQL necesita permisos para crearla. No modifica los pedidos existentes.
 Las fotos se eligen de la galería o la cámara, se reducen en el dispositivo a un máximo de 800 × 800 píxeles y 300 KB, y se guardan en PostgreSQL. Los productos sin foto conservan su emoji.
 
 ## Arquitectura

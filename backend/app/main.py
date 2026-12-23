@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
 
@@ -13,14 +14,14 @@ import jwt
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from PIL import Image, UnidentifiedImageError
 from pwdlib import PasswordHash
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .db import Base, SessionLocal, engine, get_db
-from .models import Expense, Order, OrderItem, Product, ProductImage, User, utcnow
+from .models import Expense, Order, OrderItem, OrderItemExtra, Product, ProductImage, User, utcnow
 
 TZ = ZoneInfo('America/Mazatlan')
 PRODUCTION = os.getenv('APP_ENV', 'development').lower() == 'production'
@@ -31,6 +32,10 @@ if len(SECRET) < 32 or SECRET.startswith('REEMPLAZAR'):
     SECRET = secrets.token_urlsafe(48)  # Solo desarrollo; se invalida al reiniciar
 hasher = PasswordHash.recommended()
 RATE_WINDOW = defaultdict(deque)
+EXTRA_OPTIONS = {
+    'chip': {'name': 'Extra Chip', 'price_cents': 500},
+    'mm': {'name': 'Extra M&M', 'price_cents': 500},
+}
 
 class LoginIn(BaseModel):
     email: str
@@ -57,6 +62,16 @@ class ProductPatch(BaseModel):
 class ItemIn(BaseModel):
     product_id: int
     quantity: int = Field(ge=1, le=100)
+    extra_choices: list[Annotated[list[Literal['chip', 'mm']], Field(max_length=2)]] | None = Field(default=None, max_length=100)
+
+    @model_validator(mode='after')
+    def validate_extras(self):
+        if self.extra_choices is not None:
+            if len(self.extra_choices) != self.quantity:
+                raise ValueError('Selecciona los extras para cada unidad del producto.')
+            if any(len(choices) != len(set(choices)) for choices in self.extra_choices):
+                raise ValueError('No se puede repetir un extra en la misma unidad.')
+        return self
 
 class OrderIn(BaseModel):
     customer_name: str = Field(min_length=2, max_length=120)
@@ -91,6 +106,7 @@ class ExpenseIn(BaseModel):
 def product_out(p: Product):
     return {'id': p.id, 'name': p.name, 'description': p.description, 'category': p.category,
             'emoji': p.emoji, 'price_cents': p.price_cents, 'is_active': p.is_active,
+            'extra_options': [{'id': key, **option} for key, option in EXTRA_OPTIONS.items()],
             'image_url': f'/api/product-images/{p.id}/{p.image.revision}' if p.image else None}
 
 def decode_product_image(data: str) -> bytes:
@@ -125,7 +141,9 @@ def order_out(o: Order):
             'delivered_at': o.delivered_at.isoformat() if o.delivered_at else None,
             'paid_at': o.paid_at.isoformat() if o.paid_at else None,
             'items': [{'id': i.id, 'product_id': i.product_id, 'name': i.product_name,
-                       'quantity': i.quantity, 'unit_price_cents': i.unit_price_cents} for i in o.items]}
+                       'quantity': i.quantity, 'unit_price_cents': i.unit_price_cents,
+                       'extras': [{'name': extra.name, 'price_cents': extra.price_cents} for extra in i.extras]}
+                      for i in o.items]}
 
 def expense_out(e: Expense):
     return {'id': e.id, 'description': e.description, 'category': e.category,
@@ -264,17 +282,29 @@ def create_order(data: OrderIn, db: Session, source: str):
     if data.requested_date > now + timedelta(days=180):
         raise HTTPException(422, 'La fecha de entrega supera el plazo permitido de 180 días.')
     quantities = defaultdict(int)
+    variants = defaultdict(int)
     for item in data.items:
         quantities[item.product_id] += item.quantity
+        choices = item.extra_choices if item.extra_choices is not None else [[] for _ in range(item.quantity)]
+        for unit_extras in choices:
+            variants[(item.product_id, tuple(sorted(unit_extras)))] += 1
     if any(q > 100 for q in quantities.values()):
         raise HTTPException(422, 'Máximo 100 unidades por producto.')
     product_map = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(quantities))).all()}
     if len(product_map) != len(quantities) or any(not p.is_active for p in product_map.values()):
         raise HTTPException(422, 'Uno o más productos ya no están disponibles.')
-    items = [OrderItem(product_id=pid, product_name=product_map[pid].name,
-                       unit_price_cents=product_map[pid].price_cents, quantity=qty)
-             for pid, qty in quantities.items()]
+    items = [
+        OrderItem(
+            product_id=pid, product_name=product_map[pid].name,
+            unit_price_cents=product_map[pid].price_cents + sum(EXTRA_OPTIONS[key]['price_cents'] for key in extras),
+            quantity=qty,
+            extras=[OrderItemExtra(**EXTRA_OPTIONS[key]) for key in extras],
+        )
+        for (pid, extras), qty in variants.items()
+    ]
     total = sum(i.unit_price_cents * i.quantity for i in items)
+    if total > 2147483647:
+        raise HTTPException(422, 'El total del pedido supera el importe permitido.')
     code = 'AR-' + datetime.now(TZ).strftime('%y%m%d') + '-' + secrets.token_hex(3).upper()
     o = Order(code=code, customer_name=data.customer_name.strip(), customer_phone=data.customer_phone,
               requested_date=data.requested_date,
@@ -356,12 +386,16 @@ def mark_paid(oid: int, db: Session = Depends(get_db), _: User = Depends(current
 @app.get('/api/production')
 def production(delivery_date: date, db: Session = Depends(get_db), _: User = Depends(current_user)):
     orders = db.scalars(select(Order).where(Order.requested_date == delivery_date, Order.status != 'canceled')).all()
-    groups = defaultdict(lambda: {'confirmed': 0, 'pending': 0})
+    groups = defaultdict(lambda: {'confirmed': 0, 'pending': 0, 'extras': defaultdict(lambda: {'confirmed': 0, 'pending': 0})})
     for o in orders:
         for i in o.items:
             group = groups[(i.product_id, i.product_name)]
-            group['pending' if o.status == 'pending' else 'confirmed'] += i.quantity
-    return [{'product_id': pid, 'name': name, **counts}
+            status = 'pending' if o.status == 'pending' else 'confirmed'
+            group[status] += i.quantity
+            for extra in i.extras:
+                group['extras'][extra.name][status] += i.quantity
+    return [{'product_id': pid, 'name': name, 'confirmed': counts['confirmed'], 'pending': counts['pending'],
+             'extras': [{'name': extra, **amounts} for extra, amounts in sorted(counts['extras'].items())]}
             for (pid, name), counts in sorted(groups.items(), key=lambda x: x[0][1])]
 
 @app.get('/api/deliveries')

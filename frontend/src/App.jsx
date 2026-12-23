@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   ArrowRight,
@@ -60,6 +61,81 @@ const humanDate = (s, opts = { day: "numeric", month: "long" }) => {
   return new Intl.DateTimeFormat("es-MX", opts).format(
     new Date(y, m - 1, d, 12),
   );
+};
+const orderItemName = (item) =>
+  item.name + (item.extras?.length ? ` (${item.extras.map((extra) => extra.name).join(", ")})` : "");
+const unitPrice = (product, extras) =>
+  product.price_cents + extras.reduce(
+    (total, id) => total + product.extra_options.find((option) => option.id === id).price_cents,
+    0,
+  );
+const cartTotal = (products, cart) =>
+  products.reduce(
+    (total, product) => total + (cart[product.id] || []).reduce(
+      (sum, extras) => sum + unitPrice(product, extras),
+      0,
+    ),
+    0,
+  );
+const cartItems = (cart) =>
+  Object.entries(cart)
+    .filter(([, units]) => units.length > 0)
+    .map(([id, units]) => ({
+      product_id: Number(id),
+      quantity: units.length,
+      extra_choices: units,
+    }));
+function changeCartQuantity(setCart, id, delta) {
+  setCart((old) => {
+    const units = old[id] || [];
+    if ((delta > 0 && units.length >= 100) || (delta < 0 && units.length === 0)) return old;
+    return { ...old, [id]: delta > 0 ? [...units, []] : units.slice(0, -1) };
+  });
+}
+const whatsappOrderUrl = (order, ready = false) => {
+  const digits = order.customer_phone.replace(/\D/g, "");
+  const phone =
+    digits.length === 10
+      ? `52${digits}`
+      : digits;
+  const items = order.items
+    .map((item) => `• ${item.quantity}× ${orderItemName(item)}`)
+    .join("\n");
+  const message = (ready ? [
+    `¡Hola, ${order.customer_name}! 🌷`,
+    "",
+    "¡Tenemos una noticia muy dulce! 🍪💕",
+    `Tu pedido *${order.code}* de *AR cookies chip* ya está listo para entregar. ✨`,
+    "",
+    "🎀 *Detalles de entrega*",
+    `📅 Fecha: ${humanDate(order.requested_date)}`,
+    `📍 Lugar: ${order.delivery_place || "Por acordar"}`,
+    "",
+    "Si tienes alguna pregunta sobre la entrega, escríbenos por aquí 💌",
+    "",
+    "¡Gracias por apoyar este dulce sueño! 🫶",
+    "_Horneadas con amor_ ♡",
+  ] : [
+    `¡Hola, ${order.customer_name}! 🌷`,
+    "",
+    "Gracias por elegir *AR cookies chip* 🍪💕",
+    "Recibimos tu pedido y queremos asegurarnos de que todo esté perfecto para ti.",
+    "",
+    "✨ *Tu pedido*",
+    `Folio: *${order.code}*`,
+    items,
+    "",
+    "🎀 *Detalles de entrega*",
+    `📅 Fecha: ${humanDate(order.requested_date)}`,
+    `📍 Lugar: ${order.delivery_place || "Por acordar"}`,
+    `💰 Total: *${money(order.total_cents)}*`,
+    "",
+    "¿Nos confirmas si todos los datos son correctos? Si necesitas cambiar algo, cuéntanos por aquí 💌",
+    "",
+    "¡Gracias por apoyar este dulce sueño! 🫶",
+    "_Horneadas con amor_ ♡",
+  ]).join("\n");
+  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 };
 const statuses = {
   pending: "Por confirmar",
@@ -223,11 +299,301 @@ function Input({ label, fieldClassName = "", ...props }) {
     </label>
   );
 }
+function dateFromISO(value) {
+  const [year, month, day] = value.split("-").map(Number);
+  const result = new Date(0);
+  result.setFullYear(year, month - 1, day);
+  result.setHours(12, 0, 0, 0);
+  return result;
+}
+function dateToISO(date) {
+  return [
+    String(date.getFullYear()).padStart(4, "0"),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
+}
+function useDialogFocus(open, setOpen, triggerRef, dialogRef, initialSelector) {
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => {
+      dialogRef.current?.querySelector(initialSelector)?.focus();
+    });
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+      } else if (event.key === "Tab") {
+        const controls = Array.from(dialogRef.current?.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"])') || []);
+        if (!controls.length) return;
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (!dialogRef.current?.contains(document.activeElement) || document.activeElement.disabled) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("keydown", handleKeyDown, true);
+      triggerRef.current?.focus();
+    };
+  }, [open, setOpen, triggerRef, dialogRef, initialSelector]);
+}
+function DatePicker({ label, value, onChange, min, required = false, fieldClassName = "", compact = false }) {
+  const [open, setOpen] = useState(false);
+  const [focusedDate, setFocusedDate] = useState(value || today());
+  const [visibleMonth, setVisibleMonth] = useState((value || today()).slice(0, 7));
+  const triggerRef = useRef(null);
+  const dialogRef = useRef(null);
+  const helpId = useId();
+  useDialogFocus(open, setOpen, triggerRef, dialogRef, '[tabindex="0"][data-date]');
+
+  function showCalendar() {
+    const initial = value && (!min || value >= min) ? value : min || today();
+    setFocusedDate(initial);
+    setVisibleMonth(initial.slice(0, 7));
+    setOpen(true);
+  }
+
+  const [year, month] = visibleMonth.split("-").map(Number);
+  const firstDay = dateFromISO(`${visibleMonth}-01`);
+  const offset = (firstDay.getDay() + 6) % 7;
+  const lastDay = new Date(firstDay);
+  lastDay.setMonth(lastDay.getMonth() + 1, 0);
+  const daysInMonth = lastDay.getDate();
+  const monthLabel = new Intl.DateTimeFormat("es-MX", { month: "long", year: "numeric" }).format(firstDay);
+  const fullDate = (date) => new Intl.DateTimeFormat("es-MX", {
+    weekday: "long", day: "numeric", month: "long", year: "numeric",
+  }).format(date);
+  const monthStart = (step) => {
+    const next = new Date(firstDay);
+    next.setMonth(next.getMonth() + step, 1);
+    return dateToISO(next).slice(0, 7);
+  };
+  const previousMonth = year === 1 && month === 1 ? null : monthStart(-1);
+  const nextMonth = year === 9999 && month === 12 ? null : monthStart(1);
+  const moveMonth = (next) => {
+    setVisibleMonth(next);
+    setFocusedDate(min && next === min.slice(0, 7) ? min : `${next}-01`);
+  };
+  const moveYear = (step) => {
+    const next = new Date(firstDay);
+    next.setFullYear(year + step);
+    const nextMonth = dateToISO(next).slice(0, 7);
+    moveMonth(min && nextMonth < min.slice(0, 7) ? min.slice(0, 7) : nextMonth);
+  };
+  const moveDay = (event, day) => {
+    const shifts = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+    if (!(event.key in shifts)) return;
+    event.preventDefault();
+    const next = dateFromISO(day);
+    next.setDate(next.getDate() + shifts[event.key]);
+    if (next.getFullYear() < 1 || next.getFullYear() > 9999) return;
+    const nextDate = dateToISO(next);
+    if (min && nextDate < min) return;
+    setFocusedDate(nextDate);
+    setVisibleMonth(nextDate.slice(0, 7));
+    requestAnimationFrame(() => dialogRef.current?.querySelector(`[data-date="${nextDate}"]`)?.focus());
+  };
+  const selectDate = (date) => {
+    onChange(date);
+    setOpen(false);
+  };
+
+  return (
+    <div className={compact ? "date-picker-compact" : `field date-picker-field ${fieldClassName}`}>
+      {!compact && <span>{label}</span>}
+      <div className="date-picker-input">
+        {required && (
+          <input
+            className="date-validation"
+            type="date"
+            value={value}
+            min={min}
+            required
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(event) => onChange(event.target.value)}
+            onInvalid={showCalendar}
+          />
+        )}
+        <button
+          ref={triggerRef}
+          type="button"
+          className={compact ? "date-picker-trigger date-picker-trigger-compact" : "date-picker-trigger"}
+          aria-label={`${label}: ${value ? fullDate(dateFromISO(value)) : "seleccionar fecha"}${required ? ", obligatorio" : ""}`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={showCalendar}
+        >
+          <CalendarDays size={18} aria-hidden="true" />
+          <span>{value ? humanDate(value, { day: "numeric", month: "long", year: "numeric" }) : "Seleccionar fecha"}</span>
+          <ChevronDown size={16} aria-hidden="true" />
+        </button>
+      </div>
+      {open && createPortal(
+        <div className="calendar-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setOpen(false);
+        }}>
+          <div ref={dialogRef} className="calendar-dialog" role="dialog" aria-modal="true" aria-label={`Seleccionar ${label.toLowerCase()}`} aria-describedby={helpId}>
+            <p id={helpId} className="calendar-screen-reader">Usa las flechas del teclado para cambiar de día y Escape para cerrar el calendario.</p>
+            <div className="calendar-heading">
+              <div>
+                <span className="calendar-eyebrow">ELIGE UNA FECHA</span>
+                <h2>{label}</h2>
+              </div>
+              <button type="button" className="calendar-close" aria-label="Cerrar calendario" onClick={() => setOpen(false)}><X size={19} /></button>
+            </div>
+            <div className="calendar-month">
+              <button type="button" aria-label="Año anterior" disabled={year === 1 || Boolean(min && visibleMonth <= min.slice(0, 7))} onClick={() => moveYear(-1)}>«</button>
+              <button type="button" aria-label="Mes anterior" disabled={!previousMonth || Boolean(min && previousMonth < min.slice(0, 7))} onClick={() => moveMonth(previousMonth)}><ChevronLeft size={18} /></button>
+              <strong aria-live="polite">{monthLabel}</strong>
+              <button type="button" aria-label="Mes siguiente" disabled={!nextMonth} onClick={() => moveMonth(nextMonth)}><ChevronRight size={18} /></button>
+              <button type="button" aria-label="Año siguiente" disabled={year === 9999} onClick={() => moveYear(1)}>»</button>
+            </div>
+            <div className="calendar-weekdays" aria-hidden="true">
+              {["L", "M", "M", "J", "V", "S", "D"].map((day, index) => <span key={index}>{day}</span>)}
+            </div>
+            <div className="calendar-days">
+              {Array.from({ length: offset }, (_, index) => <span key={`empty-${index}`} />)}
+              {Array.from({ length: daysInMonth }, (_, index) => {
+                const day = `${visibleMonth}-${String(index + 1).padStart(2, "0")}`;
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    data-date={day}
+                    tabIndex={day === focusedDate ? 0 : -1}
+                    disabled={Boolean(min && day < min)}
+                    aria-label={fullDate(dateFromISO(day))}
+                    aria-pressed={day === value}
+                    aria-current={day === today() ? "date" : undefined}
+                    className={`${day === value ? "selected" : ""} ${day === today() ? "today" : ""}`}
+                    onKeyDown={(event) => moveDay(event, day)}
+                    onClick={() => selectDate(day)}
+                  >{index + 1}</button>
+                );
+              })}
+            </div>
+            <div className="calendar-footer">
+              <button type="button" disabled={Boolean(min && today() < min)} onClick={() => selectDate(today())}>Hoy</button>
+              <button type="button" onClick={() => setOpen(false)}>Cancelar</button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
 function ProductPicture({ product, className = "" }) {
   return product.image_url ? (
     <img className={className} src={product.image_url} alt={`Foto de ${product.name}`} loading="lazy" decoding="async" />
   ) : (
     <span className={className}>{product.emoji || "🍪"}</span>
+  );
+}
+function ExtraIngredients({ product, units, setCart, className, children }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState([]);
+  const triggerRef = useRef(null);
+  const dialogRef = useRef(null);
+  const titleId = useId();
+  useDialogFocus(open, setOpen, triggerRef, dialogRef, ".calendar-close");
+
+  const summary = product.extra_options.flatMap((extra) => {
+    const count = units.filter((selected) => selected.includes(extra.id)).length;
+    return count ? [`${extra.name} ×${count}`] : [];
+  }).join(" · ");
+
+  function showExtras() {
+    setDraft(units.length ? units.map((selected) => [...selected]) : [[]]);
+    setOpen(true);
+  }
+  function toggleExtra(index, id, checked) {
+    setDraft((current) => current.map((selected, unitIndex) =>
+      unitIndex !== index ? selected : checked
+        ? [...selected, id]
+        : selected.filter((extra) => extra !== id),
+    ));
+  }
+  function save() {
+    setCart((current) => ({ ...current, [product.id]: draft }));
+    setOpen(false);
+  }
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={className}
+        aria-label={`Elegir ingredientes extras para ${product.name}${summary ? `, ${summary}` : ""}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={showExtras}
+      >
+        {children}
+        <span className="product-extra-summary">{summary || "Elegir extras"}</span>
+      </button>
+      {open && createPortal(
+        <div className="calendar-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setOpen(false);
+        }}>
+          <div ref={dialogRef} className="calendar-dialog extras-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+            <div className="calendar-heading">
+              <div>
+                <span className="calendar-eyebrow">PERSONALIZA TU PEDIDO</span>
+                <h2 id={titleId}>{product.name}</h2>
+              </div>
+              <button type="button" className="calendar-close" aria-label="Cerrar ingredientes extras" onClick={() => setOpen(false)}><X size={19} /></button>
+            </div>
+            <p className="extras-dialog-intro">Elige ingredientes extras para cada unidad. Puedes combinar ambos.</p>
+            <div className="extras-dialog-list">
+              {draft.map((selected, index) => (
+                <fieldset className="extras-selector" key={index}>
+                  <legend>Unidad {index + 1} · {money(unitPrice(product, selected))}</legend>
+                  <div className="extras-options">
+                    {product.extra_options.map((extra) => (
+                      <label className="extras-option" key={extra.id}>
+                        <input
+                          type="checkbox"
+                          checked={selected.includes(extra.id)}
+                          onChange={(event) => toggleExtra(index, extra.id, event.target.checked)}
+                        />
+                        <span>{extra.name} <strong>+{money(extra.price_cents)}</strong></span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              ))}
+            </div>
+            <div className="extras-dialog-footer">
+              <div className="extras-dialog-total">
+                <span>Total del producto</span>
+                <strong>{money(draft.reduce((total, selected) => total + unitPrice(product, selected), 0))}</strong>
+              </div>
+              <div className="extras-dialog-actions">
+                <button type="button" className="btn btn-outline" onClick={() => setOpen(false)}>Cancelar</button>
+                <button type="button" className="btn btn-primary" onClick={save}>
+                  {units.length ? "Guardar extras" : "Agregar producto"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 function productionProduct(products, item, index) {
@@ -322,16 +688,9 @@ function Shop({ products, onToast }) {
     filter === "Todos"
       ? products
       : products.filter((p) => p.category === filter);
-  const qty = Object.values(cart).reduce((a, b) => a + b, 0);
-  const total = products.reduce(
-    (sum, p) => sum + p.price_cents * (cart[p.id] || 0),
-    0,
-  );
-  const change = (id, delta) =>
-    setCart((old) => ({
-      ...old,
-      [id]: Math.min(100, Math.max(0, (old[id] || 0) + delta)),
-    }));
+  const qty = Object.values(cart).reduce((sum, units) => sum + units.length, 0);
+  const total = cartTotal(products, cart);
+  const change = (id, delta) => changeCartQuantity(setCart, id, delta);
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
@@ -340,9 +699,7 @@ function Shop({ products, onToast }) {
         method: "POST",
         data: {
           ...form,
-          items: Object.entries(cart)
-            .filter(([, q]) => q > 0)
-            .map(([id, quantity]) => ({ product_id: Number(id), quantity })),
+          items: cartItems(cart),
         },
       });
       setReceipt(result);
@@ -454,7 +811,7 @@ function Shop({ products, onToast }) {
                     <div className="product-bottom">
                       <strong>{money(p.price_cents)}</strong>
                       <div className="mini-stepper">
-                        {cart[p.id] > 0 && (
+                        {cart[p.id]?.length > 0 && (
                           <>
                             <button
                               onClick={() => change(p.id, -1)}
@@ -462,7 +819,7 @@ function Shop({ products, onToast }) {
                             >
                               <Minus size={15} />
                             </button>
-                            <b>{cart[p.id]}</b>
+                            <b>{cart[p.id].length}</b>
                           </>
                         )}
                         <button
@@ -548,17 +905,19 @@ function Shop({ products, onToast }) {
           <form onSubmit={submit} className="modal-content">
             <div className="cart-items">
               {products
-                .filter((p) => cart[p.id] > 0)
+                .filter((p) => cart[p.id]?.length > 0)
                 .map((p) => (
-                  <div className="cart-line" key={p.id}>
-                    <span className="cart-line-emoji"><ProductPicture product={p} /></span>
-                    <div>
-                      <strong>{p.name}</strong>
-                      <small>
-                        {cart[p.id]} × {money(p.price_cents)}
-                      </small>
+                  <div className="cart-item" key={p.id}>
+                    <div className="cart-line">
+                      <ExtraIngredients product={p} units={cart[p.id]} setCart={setCart} className="product-extra-trigger">
+                        <span className="cart-line-emoji"><ProductPicture product={p} /></span>
+                        <span className="product-extra-info">
+                          <strong>{p.name}</strong>
+                          <small>{cart[p.id].length} × {money(p.price_cents)} base</small>
+                        </span>
+                      </ExtraIngredients>
+                      <b>{money(cart[p.id].reduce((sum, extras) => sum + unitPrice(p, extras), 0))}</b>
                     </div>
-                    <b>{money(p.price_cents * cart[p.id])}</b>
                   </div>
                 ))}
             </div>
@@ -586,15 +945,14 @@ function Shop({ products, onToast }) {
                 }
                 placeholder="10 dígitos"
               />
-              <Input
+              <DatePicker
                 required
                 label="Fecha que lo necesitas"
                 fieldClassName="checkout-date"
-                type="date"
                 min={today()}
                 value={form.requested_date}
-                onChange={(e) =>
-                  setForm({ ...form, requested_date: e.target.value })
+                onChange={(date) =>
+                  setForm({ ...form, requested_date: date })
                 }
               />
             </div>
@@ -942,7 +1300,7 @@ function Dashboard({ orders, expenses, production, products, report, setPage, se
                     <strong>{o.customer_name}</strong>
                     <small>
                       {o.items
-                        .map((x) => `${x.quantity} ${x.name}`)
+                        .map((x) => `${x.quantity} ${orderItemName(x)}`)
                         .join(", ")
                         .slice(0, 54)}
                     </small>
@@ -992,15 +1350,8 @@ function OrderForm({ products, onClose, onSave, onToast }) {
   const [form, setForm] = useState(blankOrder);
   const [cart, setCart] = useState({});
   const [busy, setBusy] = useState(false);
-  const add = (id, delta) =>
-    setCart((old) => ({
-      ...old,
-      [id]: Math.max(0, Math.min(100, (old[id] || 0) + delta)),
-    }));
-  const sum = products.reduce(
-    (s, p) => s + (cart[p.id] || 0) * p.price_cents,
-    0,
-  );
+  const add = (id, delta) => changeCartQuantity(setCart, id, delta);
+  const sum = cartTotal(products, cart);
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
@@ -1009,12 +1360,7 @@ function OrderForm({ products, onClose, onSave, onToast }) {
         method: "POST",
         data: {
           ...form,
-          items: Object.entries(cart)
-            .filter(([, qty]) => qty > 0)
-            .map(([product_id, quantity]) => ({
-              product_id: Number(product_id),
-              quantity,
-            })),
+          items: cartItems(cart),
         },
       });
       onSave();
@@ -1047,15 +1393,14 @@ function OrderForm({ products, onClose, onSave, onToast }) {
             }
             placeholder="10 dígitos"
           />
-          <Input
+          <DatePicker
             required
             label="Fecha de entrega"
             fieldClassName="manual-order-date"
-            type="date"
             min={today()}
             value={form.requested_date}
-            onChange={(e) =>
-              setForm({ ...form, requested_date: e.target.value })
+            onChange={(date) =>
+              setForm({ ...form, requested_date: date })
             }
           />
           <Select
@@ -1089,18 +1434,24 @@ function OrderForm({ products, onClose, onSave, onToast }) {
             {products
               .filter((p) => p.is_active)
               .map((p) => (
-                <div key={p.id}>
-                  <span>
-                    <ProductPicture product={p} className="order-product-image" /> {p.name} <small>{money(p.price_cents)}</small>
-                  </span>
-                  <div className="counter">
-                    <button type="button" onClick={() => add(p.id, -1)}>
-                      <Minus size={16} />
-                    </button>
-                    <b>{cart[p.id] || 0}</b>
-                    <button type="button" onClick={() => add(p.id, 1)}>
-                      <Plus size={16} />
-                    </button>
+                <div className="order-product-entry" key={p.id}>
+                  <div className="order-product-row">
+                    <ExtraIngredients product={p} units={cart[p.id] || []} setCart={setCart} className="product-extra-trigger">
+                      <ProductPicture product={p} className="order-product-image" />
+                      <span className="product-extra-info">
+                        <strong>{p.name}</strong>
+                        <small>{money(p.price_cents)}</small>
+                      </span>
+                    </ExtraIngredients>
+                    <div className="counter">
+                      <button type="button" onClick={() => add(p.id, -1)} aria-label={`Quitar ${p.name}`}>
+                        <Minus size={16} />
+                      </button>
+                      <b>{cart[p.id]?.length || 0}</b>
+                      <button type="button" onClick={() => add(p.id, 1)} aria-label={`Agregar ${p.name}`}>
+                        <Plus size={16} />
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -1115,6 +1466,29 @@ function OrderForm({ products, onClose, onSave, onToast }) {
         </Btn>
       </form>
     </Modal>
+  );
+}
+function OrderItems({ items }) {
+  const quantity = items.reduce((total, item) => total + item.quantity, 0);
+  return (
+    <div className="order-detail order-items-detail">
+      <small>Pedido · {quantity} {quantity === 1 ? "pieza" : "piezas"}</small>
+      <ul className="order-items-list">
+        {items.map((item) => (
+          <li key={item.id}>
+            <span className="order-item-quantity">{item.quantity}×</span>
+            <div className="order-item-info">
+              <strong>{item.name}</strong>
+              {item.extras?.length > 0 && (
+                <span className="order-item-extras">
+                  + {item.extras.map((extra) => extra.name).join(" · ")}
+                </span>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 function Orders({ orders, products, onRefresh, onToast }) {
@@ -1219,75 +1593,104 @@ function Orders({ orders, products, onRefresh, onToast }) {
                     {humanDate(o.requested_date)}
                   </strong>
                 </div>
-                <div className="order-detail">
-                  <small>Pedido</small>
-                  <strong>
-                    {o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}
-                  </strong>
-                </div>
+                <OrderItems items={o.items} />
                 <div className="order-detail">
                   <small>Total</small>
                   <strong>{money(o.total_cents)}</strong>
                 </div>
                 <div className="order-actions">
                   <Status value={o.status} />
-                  {o.status === "pending" && (
-                    <button
-                      disabled={busy === o.id}
-                      className="small-action"
-                      onClick={() => change(o, "confirmed")}
-                    >
-                      Confirmar <Check size={14} />
-                    </button>
-                  )}
-                  {o.status === "confirmed" && (
-                    <button
-                      disabled={busy === o.id}
-                      className="small-action"
-                      onClick={() => change(o, "preparing")}
-                    >
-                      Preparar <ArrowRight size={14} />
-                    </button>
-                  )}
-                  {o.status === "preparing" && (
-                    <button
-                      disabled={busy === o.id}
-                      className="small-action"
-                      onClick={() => change(o, "ready")}
-                    >
-                      Marcar listo <Check size={14} />
-                    </button>
-                  )}
-                  {o.status === "delivered" &&
-                    o.payment_status === "unpaid" && (
+                  <div
+                    className={`order-action-buttons${["pending", "preparing"].includes(o.status) ? " order-action-buttons-pending" : ""}`}
+                  >
+                    {["pending", "preparing", "ready"].includes(o.status) && (
+                      <a
+                        className="small-action whatsapp-action"
+                        href={whatsappOrderUrl(o, o.status !== "pending")}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={
+                          o.status === "pending"
+                            ? "Consultar al cliente si los datos del pedido son correctos"
+                            : "Avisar al cliente que su pedido está listo"
+                        }
+                        aria-label={
+                          o.status === "pending"
+                            ? `Consultar al cliente por WhatsApp sobre el pedido ${o.code}`
+                            : `Avisar por WhatsApp que el pedido ${o.code} está listo`
+                        }
+                      >
+                        <svg
+                          width="19"
+                          height="19"
+                          viewBox="0 0 24 24"
+                          fill="currentColor"
+                          aria-hidden="true"
+                        >
+                            <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z" />
+                        </svg>
+                        {o.status === "pending" ? "Consultar al cliente" : "Avisar que está listo"}
+                      </a>
+                    )}
+                    {o.status === "pending" && (
                       <button
                         disabled={busy === o.id}
                         className="small-action"
-                        onClick={() => paid(o)}
+                        onClick={() => change(o, "confirmed")}
                       >
-                        Marcar pagado
+                        Confirmar <Check size={14} />
                       </button>
                     )}
-                  {o.status === "delivered" && o.payment_status === "paid" && (
-                    <small className="paid-indicator">
-                      <BadgeCheck size={14} /> Pagado
-                    </small>
-                  )}
-                  {["pending", "confirmed", "preparing", "ready"].includes(
-                    o.status,
-                  ) && (
-                    <button
-                      disabled={busy === o.id}
-                      className="quiet-action"
-                      title="Cancelar pedido"
-                      onClick={() => {
-                        if (window.confirm("¿Cancelar este pedido?"))
-                          change(o, "canceled");
-                      }}
-                    >
-                      <X size={15} />
-                    </button>
-                  )}
+                    {o.status === "confirmed" && (
+                      <button
+                        disabled={busy === o.id}
+                        className="small-action"
+                        onClick={() => change(o, "preparing")}
+                      >
+                        Preparar <ArrowRight size={14} />
+                      </button>
+                    )}
+                    {o.status === "preparing" && (
+                      <button
+                        disabled={busy === o.id}
+                        className="small-action"
+                        onClick={() => change(o, "ready")}
+                      >
+                        Marcar listo <Check size={14} />
+                      </button>
+                    )}
+                    {o.status === "delivered" &&
+                      o.payment_status === "unpaid" && (
+                        <button
+                          disabled={busy === o.id}
+                          className="small-action"
+                          onClick={() => paid(o)}
+                        >
+                          Marcar pagado
+                        </button>
+                      )}
+                    {o.status === "delivered" && o.payment_status === "paid" && (
+                      <small className="paid-indicator">
+                        <BadgeCheck size={14} /> Pagado
+                      </small>
+                    )}
+                    {["pending", "confirmed", "preparing", "ready"].includes(
+                      o.status,
+                    ) && (
+                      <button
+                        disabled={busy === o.id}
+                        className="quiet-action"
+                        title="Cancelar pedido"
+                        aria-label={`Cancelar pedido ${o.code}`}
+                        onClick={() => {
+                          if (window.confirm("¿Cancelar este pedido?"))
+                            change(o, "canceled");
+                        }}
+                      >
+                        <X size={15} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </article>
             ))}
@@ -1325,15 +1728,7 @@ function Production({ date, setDate, production, orders, products }) {
         title="Mi producción 🍪"
         desc="Calcula lo que necesitas preparar según los pedidos y su fecha de entrega."
         action={
-          <label className="date-control">
-            <CalendarDays size={17} />
-            <input
-              aria-label="Fecha de producción"
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
-          </label>
+          <DatePicker compact label="Fecha de producción" value={date} onChange={setDate} />
         }
       />
       <div className="production-banner">
@@ -1382,6 +1777,16 @@ function Production({ date, setDate, production, orders, products }) {
                 ) : (
                   <div className="prod-ok">
                     <CheckCircle2 size={14} /> Sin pendientes extra
+                  </div>
+                )}
+                {p.extras?.length > 0 && (
+                  <div className="prod-extras">
+                    {p.extras.map((extra) => (
+                      <div key={extra.name}>
+                        {extra.name}: {extra.confirmed} confirmadas
+                        {extra.pending > 0 && ` (+${extra.pending} por confirmar)`}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
@@ -1462,15 +1867,7 @@ function Deliveries({ date, setDate, onRefresh, onToast }) {
         title="Mis entregas 🚲"
         desc="Una entrega a la vez, sin perderte ningún pedido."
         action={
-          <label className="date-control">
-            <CalendarDays size={17} />
-            <input
-              type="date"
-              aria-label="Fecha de entregas"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
-          </label>
+          <DatePicker compact label="Fecha de entregas" value={date} onChange={setDate} />
         }
       />
       {!started ? (
@@ -1559,7 +1956,7 @@ function Deliveries({ date, setDate, onRefresh, onToast }) {
               {order.items.map((item) => (
                 <div key={item.id}>
                   <span>
-                    {item.quantity} × {item.name}
+                    {item.quantity} × {orderItemName(item)}
                   </span>
                   <strong>
                     {money(item.unit_price_cents * item.quantity)}
@@ -1731,26 +2128,27 @@ function Products({ products, onRefresh, onToast }) {
       <div className="prod-admin-grid">
         {products.map((p, i) => (
           <article
-            className={"admin-product " + (!p.is_active ? "inactive" : "")}
+            className={"product-card admin-product " + (!p.is_active ? "inactive" : "")}
             key={p.id}
           >
-            <div className={"admin-prod-cover color-" + (i % 4)}>
-              <ProductPicture product={p} className={p.image_url ? "product-photo" : ""} />
+            <div className={"product-visual product-visual-" + (i % 4) + (p.image_url ? " has-photo" : "")}>
+              <ProductPicture product={p} className={p.image_url ? "product-photo" : "product-emoji"} />
+              <span className="mini-star">✳</span>
             </div>
-            <div className="admin-prod-body">
-              <div>
+            <div className="product-info admin-prod-body">
+              <div className="admin-product-meta">
+                <span className="product-category">{p.category}</span>
                 <Pill tone={p.is_active ? "mint" : "gray"}>
                   {p.is_active ? "En el menú" : "Oculto"}
                 </Pill>
-                <span className="admin-prod-cat">{p.category}</span>
               </div>
               <h3>{p.name}</h3>
-              <p>{p.description}</p>
-              <div className="admin-prod-bottom">
+              <p>{p.description || "Una delicia hecha especialmente para ti."}</p>
+              <div className="product-bottom admin-prod-bottom">
                 <strong>{money(p.price_cents)}</strong>
                 <div>
-                  <button onClick={() => open(p)}>Editar</button>
-                  <button onClick={() => toggle(p)}>
+                  <button onClick={() => open(p)} aria-label={`Editar ${p.name}`}>Editar</button>
+                  <button onClick={() => toggle(p)} aria-label={`${p.is_active ? "Ocultar" : "Mostrar"} ${p.name}`}>
                     {p.is_active ? "Ocultar" : "Mostrar"}
                   </button>
                 </div>
@@ -2074,12 +2472,11 @@ function Finances({ expenses, report, period, setPeriod, onRefresh, onToast }) {
                 onChange={(e) => setForm({ ...form, amount: e.target.value })}
               />
             </div>
-            <Input
+            <DatePicker
               label="Fecha del gasto"
-              type="date"
               required
               value={form.spent_on}
-              onChange={(e) => setForm({ ...form, spent_on: e.target.value })}
+              onChange={(date) => setForm({ ...form, spent_on: date })}
             />
             <Btn type="submit" disabled={busy}>
               {busy ? "Guardando…" : "Guardar gasto"}
