@@ -73,13 +73,12 @@ class ItemIn(BaseModel):
                 raise ValueError('No se puede repetir un extra en la misma unidad.')
         return self
 
-class OrderIn(BaseModel):
+class OrderFieldsIn(BaseModel):
     customer_name: str = Field(min_length=2, max_length=120)
     customer_phone: str = Field(min_length=10, max_length=20)
     requested_date: date
     delivery_place: str = Field(default='Por acordar', max_length=180)
     notes: str = Field(default='', max_length=1500)
-    items: list[ItemIn] = Field(min_length=1, max_length=30)
     source: str = Field(default='catalogo', max_length=30)
 
     @field_validator('customer_phone')
@@ -89,6 +88,31 @@ class OrderIn(BaseModel):
         if not 10 <= len(digits) <= 15:
             raise ValueError('Ingresar un teléfono válido de 10 a 15 dígitos.')
         return v.strip()
+
+class OrderIn(OrderFieldsIn):
+    items: list[ItemIn] = Field(min_length=1, max_length=30)
+
+class EditItemIn(BaseModel):
+    item_id: int | None = None
+    product_id: int | None = None
+    expected_price_cents: int | None = None
+    quantity: int = Field(ge=1, le=100)
+    extra_choices: list[Annotated[list[Annotated[str, Field(pattern=r'^(old:\d+|new:(chip|mm))$')]], Field(max_length=2)]] = Field(max_length=100)
+
+    @model_validator(mode='after')
+    def validate_item(self):
+        if (self.item_id is None) == (self.product_id is None):
+            raise ValueError('Indica una partida existente o un producto nuevo.')
+        if len(self.extra_choices) != self.quantity:
+            raise ValueError('Selecciona los extras para cada unidad del producto.')
+        if any(len(choices) != len(set(choices)) for choices in self.extra_choices):
+            raise ValueError('No se puede repetir un extra en la misma unidad.')
+        return self
+
+class OrderEditIn(OrderFieldsIn):
+    expected_order: dict
+    expected_extra_prices: dict[str, int]
+    items: list[EditItemIn] = Field(min_length=1, max_length=15000)
 
 class StatusIn(BaseModel):
     status: str
@@ -142,8 +166,9 @@ def order_out(o: Order):
             'paid_at': o.paid_at.isoformat() if o.paid_at else None,
             'items': [{'id': i.id, 'product_id': i.product_id, 'name': i.product_name,
                        'quantity': i.quantity, 'unit_price_cents': i.unit_price_cents,
-                       'extras': [{'name': extra.name, 'price_cents': extra.price_cents} for extra in i.extras]}
-                      for i in o.items]}
+                       'extras': [{'id': extra.id, 'name': extra.name, 'price_cents': extra.price_cents}
+                                  for extra in sorted(i.extras, key=lambda extra: extra.id)]}
+                      for i in sorted(o.items, key=lambda item: item.id)]}
 
 def expense_out(e: Expense):
     return {'id': e.id, 'description': e.description, 'category': e.category,
@@ -342,11 +367,107 @@ def orders(date_filter: date | None = None, status: str | None = None,
         stmt = stmt.where(Order.status == status)
     return [order_out(o) for o in db.scalars(stmt.limit(500)).all()]
 
+def locked_order(oid: int, db: Session):
+    order = db.scalar(select(Order).where(Order.id == oid).with_for_update())
+    if not order:
+        raise HTTPException(404, 'Pedido no encontrado.')
+    return order
+
+@app.patch('/api/orders/{oid}')
+def edit_order(oid: int, data: OrderEditIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    order = locked_order(oid, db)
+    if order.status != 'pending' or order.payment_status != 'unpaid':
+        raise HTTPException(409, 'Solo se pueden editar pedidos pendientes de confirmar y sin pagar.')
+    if data.expected_order != order_out(order):
+        raise HTTPException(409, 'El pedido cambió mientras lo editabas. Cierra y vuelve a abrir la edición.')
+    now = datetime.now(TZ).date()
+    if data.requested_date != order.requested_date:
+        if data.requested_date < now or data.requested_date > now + timedelta(days=180):
+            raise HTTPException(422, 'La nueva fecha de entrega debe estar entre hoy y los próximos 180 días.')
+    if data.source not in ('catalogo', 'instagram', 'escuela', 'otro'):
+        raise HTTPException(422, 'Origen de pedido inválido.')
+
+    originals = {item.id: item for item in order.items}
+    new_ids = {line.product_id for line in data.items if line.product_id is not None}
+    products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(new_ids)).order_by(Product.id).with_for_update()).all()}
+    if len(products) != len(new_ids) or any(not p.is_active for p in products.values()):
+        raise HTTPException(422, 'Uno o más productos nuevos ya no están disponibles.')
+
+    seen_items = set()
+    seen_products = set()
+    quantities = defaultdict(int)
+    updated_items = []
+    for line in data.items:
+        original = None
+        if line.item_id is not None:
+            original = originals.get(line.item_id)
+            if not original or line.item_id in seen_items or line.quantity > original.quantity:
+                raise HTTPException(422, 'La partida original o su cantidad no es válida.')
+            seen_items.add(line.item_id)
+            product_id, name = original.product_id, original.product_name
+            base_price = original.unit_price_cents - sum(extra.price_cents for extra in original.extras)
+            if base_price < 0:
+                raise HTTPException(409, 'La partida tiene precios históricos inconsistentes y no se puede editar.')
+        else:
+            if line.product_id in seen_products:
+                raise HTTPException(422, 'No se puede repetir un producto nuevo en el pedido.')
+            seen_products.add(line.product_id)
+            product = products[line.product_id]
+            if line.expected_price_cents != product.price_cents:
+                raise HTTPException(409, 'El precio de un producto cambió. Cierra y vuelve a abrir la edición.')
+            product_id, name, base_price = product.id, product.name, product.price_cents
+
+        quantity_key = ('product', product_id) if product_id is not None else ('item', line.item_id)
+        quantities[quantity_key] += line.quantity
+        if quantities[quantity_key] > 100:
+            raise HTTPException(422, 'Máximo 100 unidades por producto.')
+        old_extras = {extra.id: extra for extra in original.extras} if original else {}
+        old_extras_by_name = {extra.name: extra for extra in old_extras.values()}
+        variants = defaultdict(int)
+        for choices in line.extra_choices:
+            selected = []
+            for choice in choices:
+                if choice.startswith('old:'):
+                    extra = old_extras.get(int(choice[4:]))
+                    if extra is None:
+                        raise HTTPException(422, 'El extra histórico no pertenece a esta partida.')
+                    selected.append((extra.name, extra.price_cents))
+                else:
+                    key = choice[4:]
+                    option = EXTRA_OPTIONS[key]
+                    previous = old_extras_by_name.get(option['name'])
+                    if not previous and data.expected_extra_prices.get(key) != option['price_cents']:
+                        raise HTTPException(409, 'El precio de un extra cambió. Cierra y vuelve a abrir la edición.')
+                    selected.append((previous.name, previous.price_cents) if previous else (option['name'], option['price_cents']))
+            if len({name for name, _ in selected}) != len(selected):
+                raise HTTPException(422, 'No se puede repetir un extra en la misma unidad.')
+            variants[tuple(sorted(selected))] += 1
+        for extras, quantity in variants.items():
+            updated_items.append(OrderItem(
+                product_id=product_id, product_name=name,
+                unit_price_cents=base_price + sum(price for _, price in extras),
+                quantity=quantity,
+                extras=[OrderItemExtra(name=extra_name, price_cents=price) for extra_name, price in extras],
+            ))
+
+    total = sum(item.unit_price_cents * item.quantity for item in updated_items)
+    if total > 2147483647:
+        raise HTTPException(422, 'El total del pedido supera el importe permitido.')
+    order.customer_name = data.customer_name.strip()
+    order.customer_phone = data.customer_phone
+    order.requested_date = data.requested_date
+    order.delivery_place = data.delivery_place.strip() or 'Por acordar'
+    order.notes = data.notes.strip()
+    order.source = data.source
+    order.total_cents = total
+    order.items = updated_items
+    db.commit()
+    db.refresh(order)
+    return order_out(order)
+
 @app.patch('/api/orders/{oid}/status')
 def change_order(oid: int, data: StatusIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    o = db.get(Order, oid)
-    if not o:
-        raise HTTPException(404, 'Pedido no encontrado.')
+    o = locked_order(oid, db)
     allowed = {'pending': {'confirmed','canceled'}, 'confirmed': {'preparing','ready','canceled'},
                'preparing': {'ready','canceled'}, 'ready': {'preparing','canceled'},
                'canceled': {'pending'}, 'delivered': set()}
@@ -358,9 +479,7 @@ def change_order(oid: int, data: StatusIn, db: Session = Depends(get_db), _: Use
 
 @app.post('/api/orders/{oid}/deliver')
 def deliver_order(oid: int, data: DeliveryIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    o = db.get(Order, oid)
-    if not o:
-        raise HTTPException(404, 'Pedido no encontrado.')
+    o = locked_order(oid, db)
     if o.status not in ('confirmed', 'preparing', 'ready'):
         raise HTTPException(409, 'Solo se pueden entregar pedidos confirmados.')
     o.status = 'delivered'
@@ -373,9 +492,7 @@ def deliver_order(oid: int, data: DeliveryIn, db: Session = Depends(get_db), _: 
 
 @app.post('/api/orders/{oid}/pay')
 def mark_paid(oid: int, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    o = db.get(Order, oid)
-    if not o:
-        raise HTTPException(404, 'Pedido no encontrado.')
+    o = locked_order(oid, db)
     if o.status != 'delivered' or o.payment_status == 'paid':
         raise HTTPException(409, 'El pedido debe estar entregado y pendiente de cobro.')
     o.payment_status = 'paid'

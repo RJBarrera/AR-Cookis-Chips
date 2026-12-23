@@ -24,6 +24,7 @@ La aplicación es un regalo del familiar que está construyendo el sistema. La p
 - Pedidos manuales: origen escuela, Instagram, otro; la fecha de solicitud se registra automáticamente.
 - Estados admitidos: pending → confirmed → preparing → ready → delivered; cancelación antes de entrega; permite confirmar → ready mediante preparación intermedia.
 - Un pedido nuevo **no se toma como confirmado**, para evitar preparar órdenes falsas.
+- Solo la administradora puede editar pedidos pendientes de confirmar y sin pagar. Las unidades y extras originales conservan sus precios; los nuevos usan precios actuales. La edición no confirma el pedido ni notifica automáticamente al cliente.
 - Producción: suma cantidades por fecha de entrega, desglosando `confirmed` (cualquier estado confirmado, incluyendo entregado) y `pending` (pendientes de confirmar).
 - Entrega: solo pedidos en estado confirmed/preparing/ready. Al marcar entregado y pagado se actualizan ambas condiciones de manera atómica. Si entregado sin pago, después se puede marcar pagado.
 - Finanzas: registrar gastos clasificados; reportes de dinero cobrado por la fecha de cobro y egresos por la fecha registrada. Diferenciar flujo de caja, saldo operativo y utilidad contable real.

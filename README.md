@@ -13,6 +13,7 @@ Tecnologías: React 19 + Vite 7 (JavaScript), CSS responsivo, PWA instalable, Fa
 - **Ingredientes extras por unidad:** selecciona un producto en el pedido para elegir Extra Chip y Extra M&M; cuestan $5 MXN cada uno y pueden combinarse. El servidor calcula el total y conserva los extras y sus precios históricos.
 - **Calendario uniforme** para seleccionar fechas de pedidos, producción, entregas y gastos; los pedidos no admiten fechas de entrega anteriores al día actual.
 - **Confirmación manual:** pedido nuevo → confirmado → preparando → listo → entregado. Pedidos no confirmados no entran en entregas.
+- **Edición administrativa antes de confirmar:** permite cambiar datos, fecha, productos y extras. Conserva los precios de las unidades y extras originales; las unidades y extras nuevos usan precios actuales. No confirma el pedido ni notifica automáticamente al cliente.
 - **Mensajes por WhatsApp:** consultar los datos de un pedido pendiente o avisar que está listo mediante mensajes prellenados; el envío y el cambio de estado se realizan por separado.
 - **Plan de horneado diario** que agrupa unidades por producto y distingue confirmadas / por confirmar.
 - **Modo entregas secuenciales**, con contacto por WhatsApp, importe a cobrar y botones «Entregado y pagado», «Entregado, cobro pendiente» y «Saltar».
@@ -107,7 +108,7 @@ Consultar `PRUEBAS_QA.md` para el plan inicial de pruebas funcionales y segurida
 
 Esta es una **base de MVP**, no una versión auditada para manejar ventas reales sin revisión. Antes de abrir el catálogo públicamente: poner **migraciones Alembic**, respaldos PostgreSQL, restricciones anti-spam persistentes (Redis/servicio de rate limit, CAPTCHA o verificación), monitoreo/logs, pruebas automáticas, política de privacidad y reglas de aceptación de pedidos. La limitación actual de pedidos públicos es **en memoria por proceso**, así que se reinicia al desplegar y no es suficiente frente a abuso.
 
-**No incluye todavía:** costos por receta/inventario, pasarela de pagos, abonos parciales, notificaciones automáticas a Instagram/WhatsApp, edición del pedido después de enviado, estados en tiempo real, roles múltiples, permisos específicos, cierre de caja, modo offline para pedidos o mapas/rutas físicas. La PWA instala la interfaz, pero las acciones requieren conexión.
+**No incluye todavía:** costos por receta/inventario, pasarela de pagos, abonos parciales, notificaciones automáticas a Instagram/WhatsApp, edición de pedidos confirmados, estados en tiempo real, roles múltiples, permisos específicos, cierre de caja, modo offline para pedidos o mapas/rutas físicas. La PWA instala la interfaz, pero las acciones requieren conexión.
 
 **Contabilidad:** "Ventas cobradas" son los pedidos marcados como pagados, agrupados por *fecha de cobro*. "Flujo neto" = cobros - gastos totales documentados. "Saldo operativo" = cobros - gastos (excepto compras categorizadas como equipo). Ninguno es por sí solo utilidad contable; para utilidad neta real es necesario costeo por receta, inventario, merma, ventas devengadas, depreciación y otros gastos. Si se pagan ingredientes en un mes y se venden galletas en otro, estos indicadores son flujo y NO margen real.
 

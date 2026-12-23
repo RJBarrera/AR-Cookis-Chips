@@ -25,6 +25,7 @@ import {
   Menu,
   Minus,
   Package,
+  Pencil,
   Plus,
   Receipt,
   Search,
@@ -503,7 +504,7 @@ function ProductPicture({ product, className = "" }) {
     <span className={className}>{product.emoji || "🍪"}</span>
   );
 }
-function ExtraIngredients({ product, units, setCart, className, children }) {
+function ExtraIngredients({ product, units, setCart, className, children, initialExtras = [], disabled = false }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState([]);
   const triggerRef = useRef(null);
@@ -517,7 +518,7 @@ function ExtraIngredients({ product, units, setCart, className, children }) {
   }).join(" · ");
 
   function showExtras() {
-    setDraft(units.length ? units.map((selected) => [...selected]) : [[]]);
+    setDraft(units.length ? units.map((selected) => [...selected]) : [[...initialExtras]]);
     setOpen(true);
   }
   function toggleExtra(index, id, checked) {
@@ -540,6 +541,7 @@ function ExtraIngredients({ product, units, setCart, className, children }) {
         aria-label={`Elegir ingredientes extras para ${product.name}${summary ? `, ${summary}` : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
+        disabled={disabled}
         onClick={showExtras}
       >
         {children}
@@ -1468,6 +1470,200 @@ function OrderForm({ products, onClose, onSave, onToast }) {
     </Modal>
   );
 }
+function editOrderRows(order, products) {
+  const catalogExtras = products.find((product) => product.extra_options?.length)?.extra_options || [];
+  const existing = order.items.map((item) => {
+    const catalogProduct = products.find((product) => product.id === item.product_id);
+    const historicalExtras = item.extras || [];
+    const currentOptions = catalogProduct?.extra_options || catalogExtras;
+    const options = currentOptions.map((option) => {
+      const historical = historicalExtras.find((extra) => extra.name === option.name);
+      return historical
+        ? { id: `old:${historical.id}`, name: historical.name, price_cents: historical.price_cents }
+        : { ...option, id: `new:${option.id}` };
+    });
+    historicalExtras.forEach((extra) => {
+      if (!options.some((option) => option.id === `old:${extra.id}`)) {
+        options.push({ id: `old:${extra.id}`, name: extra.name, price_cents: extra.price_cents });
+      }
+    });
+    return {
+      key: `old:${item.id}`,
+      itemId: item.id,
+      productId: item.product_id,
+      originalQuantity: item.quantity,
+      initialExtras: historicalExtras.map((extra) => `old:${extra.id}`),
+      product: {
+        id: `old:${item.id}`,
+        name: item.name,
+        image_url: catalogProduct?.image_url,
+        emoji: catalogProduct?.emoji || "🍪",
+        price_cents: item.unit_price_cents - historicalExtras.reduce((sum, extra) => sum + extra.price_cents, 0),
+        extra_options: options,
+      },
+    };
+  });
+  const added = products.filter((product) => product.is_active).map((product) => ({
+    key: `new:${product.id}`,
+    productId: product.id,
+    initialExtras: [],
+    product: {
+      ...product,
+      id: `new:${product.id}`,
+      extra_options: product.extra_options.map((option) => ({ ...option, id: `new:${option.id}` })),
+    },
+  }));
+  return { existing, added };
+}
+function EditOrderForm({ order, products, onClose, onSave, onRefresh, onToast }) {
+  const [catalog] = useState(products);
+  const [rows] = useState(() => editOrderRows(order, products));
+  const allRows = [...rows.existing, ...rows.added];
+  const [form, setForm] = useState({
+    customer_name: order.customer_name,
+    customer_phone: order.customer_phone,
+    requested_date: order.requested_date,
+    delivery_place: order.delivery_place,
+    notes: order.notes,
+    source: order.source,
+  });
+  const [cart, setCart] = useState(() => Object.fromEntries(rows.existing.map((row) => [
+    row.key,
+    Array.from({ length: row.originalQuantity }, () => [...row.initialExtras]),
+  ])));
+  const [busy, setBusy] = useState(false);
+  const sum = cartTotal(allRows.map((row) => row.product), cart);
+  const extraPrices = Object.fromEntries(
+    (catalog.find((product) => product.extra_options?.length)?.extra_options || [])
+      .map((option) => [option.id, option.price_cents]),
+  );
+  const quantityFor = (row) => allRows.reduce((count, other) =>
+    count + ((row.productId !== null && row.productId === other.productId) || row.key === other.key
+      ? (cart[other.key]?.length || 0)
+      : 0), 0);
+  function changeQuantity(row, delta) {
+    setCart((current) => {
+      const units = current[row.key] || [];
+      const total = allRows.reduce((count, other) =>
+        count + ((row.productId !== null && row.productId === other.productId) || row.key === other.key
+          ? (current[other.key]?.length || 0)
+          : 0), 0);
+      if ((delta < 0 && !units.length) ||
+          (delta > 0 && (total >= 100 || (row.itemId && units.length >= row.originalQuantity)))) return current;
+      return { ...current, [row.key]: delta > 0 ? [...units, [...row.initialExtras]] : units.slice(0, -1) };
+    });
+  }
+  async function submit(event) {
+    event.preventDefault();
+    if (form.requested_date !== order.requested_date && form.requested_date < today()) {
+      onToast("La nueva fecha de entrega no puede estar en el pasado.", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api(`/orders/${order.id}`, {
+        method: "PATCH",
+        data: {
+          ...form,
+          expected_order: order,
+          expected_extra_prices: extraPrices,
+          items: allRows.filter((row) => cart[row.key]?.length).map((row) => ({
+            item_id: row.itemId || null,
+            product_id: row.itemId ? null : row.productId,
+            expected_price_cents: row.itemId ? null : row.product.price_cents,
+            quantity: cart[row.key].length,
+            extra_choices: cart[row.key],
+          })),
+        },
+      });
+      onSave();
+    } catch (error) {
+      onToast(error.message, "error");
+      onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+  function renderRow(row) {
+    const units = cart[row.key] || [];
+    const canAdd = quantityFor(row) < 100 && (!row.itemId || units.length < row.originalQuantity);
+    return (
+      <div className="order-product-entry" key={row.key}>
+        <div className="order-product-row">
+          <ExtraIngredients
+            product={row.product}
+            units={units}
+            setCart={setCart}
+            className="product-extra-trigger"
+            initialExtras={row.initialExtras}
+            disabled={!units.length && !canAdd}
+          >
+            <ProductPicture product={row.product} className="order-product-image" />
+            <span className="product-extra-info">
+              <strong>{row.product.name}</strong>
+              <small>{money(row.product.price_cents)} · {row.itemId ? "precio original" : "precio actual"}</small>
+            </span>
+          </ExtraIngredients>
+          <div className="counter">
+            <button type="button" disabled={!units.length} onClick={() => changeQuantity(row, -1)} aria-label={`Quitar ${row.product.name}`}>
+              <Minus size={16} />
+            </button>
+            <b>{units.length}</b>
+            <button type="button" disabled={!canAdd} onClick={() => changeQuantity(row, 1)} aria-label={`Agregar ${row.product.name}`}>
+              <Plus size={16} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <Modal title={`Editar pedido ${order.code}`} className="manual-order-backdrop" wide onClose={onClose}>
+      <form onSubmit={submit} className="modal-content">
+        <div className="form-grid">
+          <Input required label="Nombre de cliente" value={form.customer_name} onChange={(event) => setForm({ ...form, customer_name: event.target.value })} />
+          <Input required label="Teléfono" type="tel" value={form.customer_phone} onChange={(event) => setForm({ ...form, customer_phone: event.target.value })} />
+          <DatePicker required label="Fecha de entrega" fieldClassName="manual-order-date" min={order.requested_date < today() ? order.requested_date : today()} value={form.requested_date} onChange={(date) => setForm({ ...form, requested_date: date })} />
+          <Select label="Origen del pedido" value={form.source} onChange={(event) => setForm({ ...form, source: event.target.value })}>
+            <option value="catalogo">Catálogo</option>
+            <option value="instagram">Instagram</option>
+            <option value="escuela">Escuela</option>
+            <option value="otro">Otro</option>
+          </Select>
+          <Input label="Lugar de entrega" value={form.delivery_place} onChange={(event) => setForm({ ...form, delivery_place: event.target.value })} />
+        </div>
+        <label className="field">
+          <span>Notas adicionales</span>
+          <textarea rows="2" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
+        </label>
+        <div className="order-products">
+          <strong>Productos del pedido</strong>
+          <p className="edit-order-hint">Conservan su precio original. Los extras nuevos usan el precio actual. Para agregar unidades, usa la lista de abajo.</p>
+          <div className="order-products-list" role="region" aria-label="Productos originales del pedido" tabIndex={0}>
+            {rows.existing.map(renderRow)}
+          </div>
+        </div>
+        <div className="order-products">
+          <strong>Agregar productos</strong>
+          <p className="edit-order-hint">Las unidades nuevas usan el precio actual.</p>
+          {rows.added.length ? (
+            <div className="order-products-list" role="region" aria-label="Productos disponibles para agregar" tabIndex={0}>
+              {rows.added.map(renderRow)}
+            </div>
+          ) : <p className="edit-order-hint">No hay productos disponibles para agregar.</p>}
+        </div>
+        <div className="total-line">
+          <span>Total del pedido</span>
+          <strong>{money(sum)}</strong>
+        </div>
+        <p className="edit-order-hint">Guardar los cambios no envía un mensaje al cliente ni confirma el pedido.</p>
+        <Btn type="submit" disabled={busy || sum <= 0}>
+          {busy ? "Guardando…" : "Guardar cambios"}
+        </Btn>
+      </form>
+    </Modal>
+  );
+}
 function OrderItems({ items }) {
   const quantity = items.reduce((total, item) => total + item.quantity, 0);
   return (
@@ -1494,6 +1690,7 @@ function OrderItems({ items }) {
 function Orders({ orders, products, onRefresh, onToast }) {
   const [filter, setFilter] = useState("all");
   const [newOrder, setNewOrder] = useState(false);
+  const [editingOrder, setEditingOrder] = useState(null);
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(null);
   const list = orders.filter(
@@ -1599,7 +1796,20 @@ function Orders({ orders, products, onRefresh, onToast }) {
                   <strong>{money(o.total_cents)}</strong>
                 </div>
                 <div className="order-actions">
-                  <Status value={o.status} />
+                  <div className="order-action-header">
+                    <Status value={o.status} />
+                    {o.status === "pending" && o.payment_status === "unpaid" && (
+                      <button
+                        type="button"
+                        className="order-edit-action"
+                        disabled={busy === o.id}
+                        onClick={() => setEditingOrder(o)}
+                        aria-label={`Editar pedido ${o.code}`}
+                      >
+                        <Pencil size={14} /> Editar
+                      </button>
+                    )}
+                  </div>
                   <div
                     className={`order-action-buttons${["pending", "preparing"].includes(o.status) ? " order-action-buttons-pending" : ""}`}
                   >
@@ -1712,6 +1922,20 @@ function Orders({ orders, products, onRefresh, onToast }) {
             setNewOrder(false);
             onRefresh();
             onToast("Pedido guardado.");
+          }}
+        />
+      )}
+      {editingOrder && (
+        <EditOrderForm
+          order={editingOrder}
+          products={products}
+          onClose={() => setEditingOrder(null)}
+          onRefresh={onRefresh}
+          onToast={onToast}
+          onSave={() => {
+            setEditingOrder(null);
+            onRefresh();
+            onToast("Pedido actualizado. Sigue pendiente de confirmar.");
           }}
         />
       )}
